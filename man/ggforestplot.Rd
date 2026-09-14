@@ -15,13 +15,12 @@ ggforestplot(
   group = NULL,
   facet = NULL,
   facet_strip_position = c("left", "right"),
-  grouping = NULL,
-  grouping_strip_position = NULL,
   separate_groups = NULL,
   n = NULL,
   events = NULL,
   p.value = NULL,
   exponentiate = NULL,
+  conf.level = 0.95,
   sort_terms = c("none", "descending", "ascending"),
   point_size = 2.3,
   point_shape = 19,
@@ -44,7 +43,9 @@ ggforestplot(
   ref_line = NULL,
   ref_label = NULL,
   ref_linetype = 2,
-  ref_color = "grey60"
+  ref_color = "grey60",
+  subgroup = NULL,
+  p_method = c("overall", "level")
 )
 }
 \arguments{
@@ -65,17 +66,14 @@ supported by \code{\link[broom:tidy]{broom::tidy()}}.}
 Names should match values in the term column and values are the labels to
 display.}
 
-\item{group}{Optional column name used for color-grouping estimates.}
+\item{group}{Optional column name used for color-grouping estimates. If this
+column is a factor, its levels control the group legend and vertical dodge
+order.}
 
 \item{facet}{Optional column name used to split rows into faceted plot
 sections. If this column is a factor, its levels control facet order.}
 
 \item{facet_strip_position}{Positioning for facet strip labels.}
-
-\item{grouping}{Deprecated. Use \code{facet} instead.}
-
-\item{grouping_strip_position}{Deprecated. Use \code{facet_strip_position}
-instead.}
 
 \item{separate_groups}{Optional column name used to identify labeled
 variable blocks that can be outlined with grid lines.}
@@ -93,8 +91,12 @@ axis on the log scale with the reference line at 1. For model objects,
 \code{NULL} uses the canonical scale when it can be inferred, such as hazard
 ratios for Cox models.}
 
+\item{conf.level}{Confidence level represented by model or data-frame
+interval columns. Defaults to \code{0.95}.}
+
 \item{sort_terms}{How to sort rows: \code{"none"}, \code{"descending"}, or
-\code{"ascending"}.}
+\code{"ascending"}. Subgroup hierarchies require \code{"none"} so their source order
+is preserved.}
 
 \item{point_size}{Point size for coefficient markers.}
 
@@ -140,14 +142,32 @@ around each labeled block identified by \code{separate_groups}.}
 \item{stripe_alpha}{Transparency for shaded rows.}
 
 \item{ref_line}{Numeric x-value where the reference line is drawn, or
-\code{NULL} to hide it. When omitted, defaults to \code{0} for additive effects and
-\code{1} for exponentiated effects.}
+\code{NULL} to hide it. When omitted, the value is taken from the
+\code{forest_data} metadata, such as \code{0} for additive effects and \code{1} for
+ratios.}
 
 \item{ref_label}{Optional label drawn alongside the reference line.}
 
 \item{ref_linetype}{Line type for the reference line.}
 
 \item{ref_color}{Color for the reference line.}
+
+\item{subgroup}{Optional column name defining hierarchical subgroup blocks.
+Missing or empty values identify ordinary standalone estimates. Each
+non-empty subgroup must form one contiguous block within a facet. This is
+a presentation-only mapping; subgroups and contrasts are not inferred.
+With the default \code{p_method = "overall"} forest-data metadata, the first
+nonmissing p-value for each subgroup and estimate group, when applicable,
+is displayed on its parent row and child p-value cells are suppressed.
+\code{p_method = "level"} retains p-values on child rows. For fitted models,
+first call \code{\link[=tidy_forest_model]{tidy_forest_model()}} with \code{subgroup}, \code{focal}, and the desired
+\code{p_method}; direct model calls do not perform post-estimation subgroup
+inference inside the plotting layer.}
+
+\item{p_method}{Subgroup p-value placement for data-frame input.
+\code{"overall"} displays one p-value on each subgroup header; \code{"level"}
+displays p-values on the subgroup estimate rows. Fitted-model subgroup
+data inherit this choice from \code{\link[=tidy_forest_model]{tidy_forest_model()}}.}
 }
 \value{
 A \code{ggplot} object. Use standard \code{ggplot2} functions such as

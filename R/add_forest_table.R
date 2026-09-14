@@ -24,7 +24,9 @@
                                   grid_lines = FALSE,
                                   grid_line_colour = "black",
                                   grid_line_size = 0.3,
-                                  grid_line_linetype = 1) {
+                                  grid_line_linetype = 1,
+                                  table_width = NULL,
+                                  plot_width = NULL) {
   position <- match.arg(position)
 
   if (!inherits(plot, "ggplot")) {
@@ -37,7 +39,18 @@
     stop("`plot` must be created by `ggforestplot()` before calling `add_forest_table()`.", call. = FALSE)
   }
 
+  source_forest_data <- if (is.null(state$full_forest_data)) {
+    state$forest_data
+  } else {
+    state$full_forest_data
+  }
   state <- align_forest_state_to_plot_y_scale(state, plot)
+  plot <- align_forest_row_layers_to_state(plot, state)
+  display_data <- if (is.null(state$display_data)) {
+    state$forest_data
+  } else {
+    state$display_data
+  }
 
   if (is.null(digits)) {
     digits <- 2
@@ -83,20 +96,20 @@
   }
 
   table_columns <- if (is.null(columns)) {
-    default_forest_table_columns(state$forest_data)
+    default_forest_table_columns(source_forest_data)
   } else {
-    normalize_table_columns(columns, data = state$forest_data)
+    normalize_table_columns(columns, data = source_forest_data)
   }
 
-  if ("n" %in% table_columns && all(is.na(state$forest_data$n) | !nzchar(state$forest_data$n))) {
+  if ("n" %in% table_columns && all(is.na(source_forest_data$n) | !nzchar(source_forest_data$n))) {
     stop("`columns = \"n\"` requires an `n` column in the underlying forest data.", call. = FALSE)
   }
 
-  if ("events" %in% table_columns && all(is.na(state$forest_data$events) | !nzchar(state$forest_data$events))) {
+  if ("events" %in% table_columns && all(is.na(source_forest_data$events) | !nzchar(source_forest_data$events))) {
     stop("`columns = \"events\"` requires an `events` column in the underlying forest data.", call. = FALSE)
   }
 
-  if ("p" %in% table_columns && all(is.na(state$forest_data$p.value))) {
+  if ("p" %in% table_columns && all(is.na(source_forest_data$p.value))) {
     stop("`columns = \"p\"` requires a `p.value` column in the underlying forest data.", call. = FALSE)
   }
 
@@ -115,7 +128,7 @@
   }
 
   table_spec <- build_forest_table_data(
-    state$forest_data,
+    source_forest_data,
     term_header = term_header,
     n_header = n_header,
     events_header = events_header,
@@ -127,7 +140,8 @@
     p_digits = digits$p_digits,
     estimate_fmt = estimate_fmt,
     ci_fmt = ci_fmt,
-    columns = table_columns
+    columns = table_columns,
+    display_data = display_data
   )
   table_spec <- layout_center_table_spec(
     table_spec,
@@ -136,13 +150,28 @@
     header_fontface = header_fontface,
     header_family = if (is.null(header_family)) "" else header_family
   )
-  table_width <- max(2.4, table_spec$content_width + 0.15)
+  has_subgroup_mapping <- is.character(state$column_mapping) &&
+    "subgroup" %in% names(state$column_mapping)
+  if (isTRUE(has_subgroup_mapping)) {
+    table_spec <- left_align_center_table_columns(
+      table_spec,
+      columns = intersect(table_columns, row_label_columns)
+    )
+  }
+  if (is.null(table_width)) {
+    table_width <- max(2.4, table_spec$content_width + 0.15)
+  }
+  if (is.null(plot_width)) {
+    plot_width <- 2.4
+  }
+  validate_composition_width(table_width, "table_width")
+  validate_composition_width(plot_width, "plot_width")
 
   table_plot <- build_forest_table_plot(
     table_spec = table_spec,
     stripe_data = state$stripe_data,
     has_groupings = state$has_groupings,
-    grouping_strip_position = state$grouping_strip_position,
+    facet_strip_position = state$facet_strip_position,
     table_position = position,
     striped_rows = striped_rows,
     stripe_fill = stripe_fill,
@@ -158,14 +187,20 @@
     header_hjust = 0.5,
     header_text_size = header_text_size,
     header_fontface = header_fontface,
-    header_family = header_family
+    header_family = header_family,
+    dodge_width = if (is.null(state$defaults$dodge_width)) {
+      0.6
+    } else {
+      state$defaults$dodge_width
+    }
   )
 
   combine_forest_plot_and_table(
     plot = plot_out,
     table_plot = table_plot,
     table_position = position,
-    table_width = table_width
+    table_width = table_width,
+    plot_width = plot_width
   )
 }
 
@@ -179,19 +214,28 @@
 #'   forest plot.
 #' @param columns Optional explicit columns to display in the side table, in
 #'   the order they should appear. Accepts built-in names such as `"term"`,
-#'   `"n"`, `"events"`, `"estimate"`, `"ci"`, and `"p"`, arbitrary original
+#'   `"group"`, `"n"`, `"events"`, `"estimate"`, `"ci"`, and `"p"`, arbitrary original
 #'   dataframe columns, or numeric positions in the supplied data. `"conf.low"`
-#'   and `"conf.high"` are accepted as aliases for `"ci"`.
-#' @param term_header Header text for the term column.
-#' @param n_header Header text for the `N` column.
-#' @param events_header Header text for the `Events` column.
+#'   and `"conf.high"` are accepted as aliases for `"ci"`. The default grouped
+#'   table includes `"group"`; omit it from an explicit selection to hide it.
+#'   Its header defaults to the source column supplied through `group =` for
+#'   data frames and to `"Model"` for [bind_forest_models()] output.
+#' @param term_header Deprecated. Use the corresponding entry in
+#'   `column_labels`, such as `column_labels = c(term = "Variable")`.
+#' @param n_header Deprecated. Use
+#'   `column_labels = c(n = "N")` instead.
+#' @param events_header Deprecated. Use
+#'   `column_labels = c(events = "Events")` instead.
 #' @param estimate_label Header label for the estimate column. Defaults to the
 #'   model-derived label when available.
-#' @param p_header Header text for the p-value column.
+#' @param p_header Deprecated. Use
+#'   `column_labels = c(p = "P-value")` instead.
 #' @param column_labels Optional named vector used to relabel table column
 #'   headers. Names should match values supplied to `columns` after column
-#'   resolution, such as `"term"`, `"estimate"`, `"ci"`, `"p"`, or an arbitrary
-#'   original dataframe column.
+#'   resolution, such as `"term"`, `"group"`, `"estimate"`, `"ci"`, `"p"`, or an arbitrary
+#'   original dataframe column. For grouped data frames, either `"group"` or
+#'   the source column supplied through `group =` can relabel the group column.
+#'   Use this argument instead of the deprecated dedicated header arguments.
 #' @param digits Deprecated. Number of digits used when formatting estimates
 #'   and p-values. Defaults to `2`. Use `estimate_digits`, `interval_digits`,
 #'   and `p_digits` for separate control.
@@ -225,6 +269,10 @@
 #' @param grid_line_colour Colour used for the table grid lines.
 #' @param grid_line_size Line width used for the table grid lines.
 #' @param grid_line_linetype Line type used for the table grid lines.
+#' @param table_width Optional relative width allocated to the table panel.
+#'   By default this is calculated from the displayed table content.
+#' @param plot_width Optional relative width allocated to the forest-plot
+#'   panel. Defaults to `2.4`.
 #'
 #' @return A patchwork-composed plot containing the forest plot and side
 #'   table, or a ggplot add-on object when `plot = NULL`.
@@ -280,7 +328,16 @@ add_forest_table <- function(plot = NULL,
                              grid_lines = FALSE,
                              grid_line_colour = "black",
                              grid_line_size = 0.3,
-                             grid_line_linetype = 1) {
+                             grid_line_linetype = 1,
+                             table_width = NULL,
+                             plot_width = NULL) {
+  warn_deprecated_table_headers(c(
+    term_header = !missing(term_header),
+    n_header = !missing(n_header),
+    events_header = !missing(events_header),
+    p_header = !missing(p_header)
+  ))
+
   if (!missing(digits)) {
     warn_deprecated_argument("digits", "`estimate_digits`, `interval_digits`, and `p_digits`")
   }
@@ -315,7 +372,9 @@ add_forest_table <- function(plot = NULL,
         grid_lines = grid_lines,
         grid_line_colour = grid_line_colour,
         grid_line_size = grid_line_size,
-        grid_line_linetype = grid_line_linetype
+        grid_line_linetype = grid_line_linetype,
+        table_width = table_width,
+        plot_width = plot_width
       ),
       class = "ggforestplot_table_adder"
     ))
@@ -348,7 +407,9 @@ add_forest_table <- function(plot = NULL,
     grid_lines = grid_lines,
     grid_line_colour = grid_line_colour,
     grid_line_size = grid_line_size,
-    grid_line_linetype = grid_line_linetype
+    grid_line_linetype = grid_line_linetype,
+    table_width = table_width,
+    plot_width = plot_width
   )
 }
 

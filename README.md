@@ -1,4 +1,4 @@
-# ggforestplotR <img src="man/figures/ggforestplotR_logo.png" align="right" height="160" alt="" />
+# ggforestplotR <img src="man/figures/ggforestplotR_favicon.png" align="right" height="160" alt="" />
 ___
 <!-- badges: start -->
   [![R-CMD-check](https://github.com/thatoneguy006/ggforestplotR/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/thatoneguy006/ggforestplotR/actions/workflows/R-CMD-check.yaml)
@@ -30,6 +30,10 @@ remotes::install_github("thatoneguy006/ggforestplotR")
 
 - Plot directly from a table of coefficient data.
 - Plot using data from a fitted model object.
+
+Both workflows are converted to a validated `forest_data` object before
+plotting. This object records the effect scale, confidence level, reference
+value, and source provenance independently of the fitted-model class.
 
 ## Basic example
 
@@ -82,6 +86,7 @@ ggforestplot(
 
 ## Learn more
 
+- Package website: <https://thatoneguy006.github.io/ggforestplotR/>
 - Get started: <https://thatoneguy006.github.io/ggforestplotR/articles/ggforestplotR-get-started.html>
 - Plot & Table customization: <https://thatoneguy006.github.io/ggforestplotR/articles/ggforestplotR-plot-customization.html>
 - Data helpers: <https://thatoneguy006.github.io/ggforestplotR/articles/ggforestplotR-data-helpers.html>
@@ -92,5 +97,7 @@ ggforestplot(
 - `add_forest_table()` attaches a summary table to the left or right side of the plot.
 - `add_split_table()` creates a more traditional forestplot layout with table columns on both sides of the plot.
 - `bind_forest_models()` binds output from several models for grouped plotting.
-- `as_forest_data()` standardizes custom coefficient data.
-- `tidy_forest_model()` converts fitted models into plotting-ready coefficient data.
+- `as_forest_data()` is the S3 conversion interface for custom coefficient data
+  and supported fitted models.
+- `forest_metadata()` inspects effect-scale and source metadata.
+- `tidy_forest_model()` is used as a post-estimation interface for fitted models.

@@ -1,11 +1,12 @@
 Package: ggforestplotR
 Title: Publication-Ready Forest Plots with 'ggplot2'
-Version: 0.3.1
+Version: 0.5.0
 Authors@R: 
     person(given = "Carson",
            family = "Richardson",
            role = c("aut", "cre", "cph"),
-           email = "carson.richardson@outlook.com")
+           email = "carson.richardson@outlook.com",
+           comment = c(ORCID = "0009-0004-8710-1097"))
 Description: Transform model coefficients into flexible forest
     plots using 'ggplot2'. Provides helpers to standardize
     coefficient data from a range of modelling workflows and render
@@ -13,8 +14,8 @@ Description: Transform model coefficients into flexible forest
 License: MIT + file LICENSE
 Encoding: UTF-8
 Imports: ggplot2, patchwork, rlang
-Suggests: broom, broom.mixed, dplyr, knitr, lme4, rmarkdown, survival,
-        testthat (>= 3.0.0), tibble
+Suggests: broom, broom.mixed, dplyr, knitr, lme4, marginaleffects,
+        nlme, rmarkdown, survival, testthat (>= 3.0.0), tibble
 VignetteBuilder: knitr
 Config/testthat/edition: 3
 Config/Needs/website: pkgdown
@@ -23,8 +24,9 @@ URL: https://thatoneguy006.github.io/ggforestplotR/,
 BugReports: https://github.com/thatoneguy006/ggforestplotR/issues
 Config/roxygen2/version: 8.0.0
 NeedsCompilation: no
-Packaged: 2026-08-04 20:06:42 UTC; Carso
-Author: Carson Richardson [aut, cre, cph]
+Packaged: 2026-09-13 14:33:39 UTC; Carso
+Author: Carson Richardson [aut, cre, cph] (ORCID:
+    <https://orcid.org/0009-0004-8710-1097>)
 Maintainer: Carson Richardson <carson.richardson@outlook.com>
 Repository: CRAN
-Date/Publication: 2026-08-04 22:10:14 UTC
+Date/Publication: 2026-09-14 06:50:14 UTC

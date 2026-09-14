@@ -13,13 +13,23 @@
 #' @param term_labels Optional named vector used to relabel displayed terms.
 #'   Names should match values in the term column and values are the labels to
 #'   display.
-#' @param group Optional column name used for color-grouping estimates.
+#' @param group Optional column name used for color-grouping estimates. If this
+#'   column is a factor, its levels control the group legend and vertical dodge
+#'   order.
+#' @param subgroup Optional column name defining hierarchical subgroup blocks.
+#'   Missing or empty values identify ordinary standalone estimates. Each
+#'   non-empty subgroup must form one contiguous block within a facet. This is
+#'   a presentation-only mapping; subgroups and contrasts are not inferred.
+#'   With the default `p_method = "overall"` forest-data metadata, the first
+#'   nonmissing p-value for each subgroup and estimate group, when applicable,
+#'   is displayed on its parent row and child p-value cells are suppressed.
+#'   `p_method = "level"` retains p-values on child rows. For fitted models,
+#'   first call [tidy_forest_model()] with `subgroup`, `focal`, and the desired
+#'   `p_method`; direct model calls do not perform post-estimation subgroup
+#'   inference inside the plotting layer.
 #' @param facet Optional column name used to split rows into faceted plot
 #'   sections. If this column is a factor, its levels control facet order.
 #' @param facet_strip_position Positioning for facet strip labels.
-#' @param grouping Deprecated. Use `facet` instead.
-#' @param grouping_strip_position Deprecated. Use `facet_strip_position`
-#'   instead.
 #' @param separate_groups Optional column name used to identify labeled
 #'   variable blocks that can be outlined with grid lines.
 #' @param n Optional column name holding sample sizes or other N labels for
@@ -27,12 +37,19 @@
 #' @param events Optional column name holding event counts or event labels for
 #'   table helpers.
 #' @param p.value Optional column name holding p-values.
+#' @param p_method Subgroup p-value placement for data-frame input.
+#'   `"overall"` displays one p-value on each subgroup header; `"level"`
+#'   displays p-values on the subgroup estimate rows. Fitted-model subgroup
+#'   data inherit this choice from [tidy_forest_model()].
 #' @param exponentiate Logical; if `TRUE`, transform the estimates and draw the
 #'   axis on the log scale with the reference line at 1. For model objects,
 #'   `NULL` uses the canonical scale when it can be inferred, such as hazard
 #'   ratios for Cox models.
+#' @param conf.level Confidence level represented by model or data-frame
+#'   interval columns. Defaults to `0.95`.
 #' @param sort_terms How to sort rows: `"none"`, `"descending"`, or
-#'   `"ascending"`.
+#'   `"ascending"`. Subgroup hierarchies require `"none"` so their source order
+#'   is preserved.
 #' @param point_size Point size for coefficient markers.
 #' @param point_shape Shape used for coefficient markers.
 #' @param linewidth Line width for confidence intervals.
@@ -59,8 +76,9 @@
 #' @param stripe_colour Border color for shaded rows.
 #' @param stripe_alpha Transparency for shaded rows.
 #' @param ref_line Numeric x-value where the reference line is drawn, or
-#'   `NULL` to hide it. When omitted, defaults to `0` for additive effects and
-#'   `1` for exponentiated effects.
+#'   `NULL` to hide it. When omitted, the value is taken from the
+#'   `forest_data` metadata, such as `0` for additive effects and `1` for
+#'   ratios.
 #' @param ref_label Optional label drawn alongside the reference line.
 #' @param ref_linetype Line type for the reference line.
 #' @param ref_color Color for the reference line.
@@ -91,13 +109,12 @@ ggforestplot <- function(data,
                          group = NULL,
                          facet = NULL,
                          facet_strip_position = c("left", "right"),
-                         grouping = NULL,
-                         grouping_strip_position = NULL,
                          separate_groups = NULL,
                          n = NULL,
                          events = NULL,
                          p.value = NULL,
                          exponentiate = NULL,
+                         conf.level = 0.95,
                          sort_terms = c("none", "descending", "ascending"),
                          point_size = 2.3,
                          point_shape = 19,
@@ -120,8 +137,12 @@ ggforestplot <- function(data,
                          ref_line = NULL,
                          ref_label = NULL,
                          ref_linetype = 2,
-                         ref_color = "grey60") {
+                         ref_color = "grey60",
+                         subgroup = NULL,
+                         p_method = c("overall", "level")) {
   ref_line_missing <- missing(ref_line)
+  conf_level_missing <- missing(conf.level)
+  p_method_missing <- missing(p_method)
 
   if (!missing(line_size)) {
     if (!missing(linewidth)) {
@@ -132,55 +153,28 @@ ggforestplot <- function(data,
     linewidth <- line_size
   }
 
-  if (!missing(grouping)) {
-    if (!is.null(facet)) {
-      stop("Use only one of `facet` or deprecated `grouping`.", call. = FALSE)
-    }
-
-    warn_deprecated_argument("grouping", "`facet`")
-    facet <- grouping
-  }
-
-  if (!missing(grouping_strip_position)) {
-    if (!missing(facet_strip_position)) {
-      stop(
-        "Use only one of `facet_strip_position` or deprecated `grouping_strip_position`.",
-        call. = FALSE
-      )
-    }
-
-    warn_deprecated_argument("grouping_strip_position", "`facet_strip_position`")
-    facet_strip_position <- grouping_strip_position
-  }
-
   sort_terms <- match.arg(sort_terms)
   facet_strip_position <- match.arg(facet_strip_position)
   ci_arrow_type <- match.arg(ci_arrow_type)
+  p_method <- match.arg(p_method)
 
-  forest_data <- if (inherits(data, "ggforestplot_bound_models")) {
-    if (!is.null(exponentiate)) {
-      stop("`exponentiate` is set by `bind_forest_models()`; pass it there instead.", call. = FALSE)
-    }
+  if (inherits(data, "ggforestplot_bound_models") && !is.null(exponentiate)) {
+    stop("`exponentiate` is set by `bind_forest_models()`; pass it there instead.", call. = FALSE)
+  }
+  if (inherits(data, "forest_data") && !conf_level_missing) {
+    stop("`conf.level` is already defined by the `forest_data` metadata.", call. = FALSE)
+  }
+  if (inherits(data, "forest_data") && !p_method_missing) {
+    stop("`p_method` is already defined by the `forest_data` metadata.", call. = FALSE)
+  }
 
-    bound_data <- data
-    bound_data$label <- apply_term_labels(bound_data$term, bound_data$label, term_labels)
-    validate_forest_data(bound_data, exponentiate = isTRUE(attr(bound_data, "exponentiate")))
-
-    source_columns <- attr(bound_data, "source_columns")
-    bound_data$.source_row <- seq_len(nrow(bound_data))
-    bound_data <- sort_forest_data(bound_data, sort_terms = sort_terms)
-
-    if (!is.null(source_columns)) {
-      attr(bound_data, "source_columns") <- source_columns[bound_data$.source_row, , drop = FALSE]
-    }
-
-    bound_data$.source_row <- NULL
-    attr(bound_data, "exponentiate") <- isTRUE(attr(data, "exponentiate"))
-    attr(bound_data, "estimate_label") <- attr(data, "estimate_label")
-    attr(bound_data, "axis_label") <- attr(data, "axis_label")
-    attr(bound_data, "conf.level") <- attr(data, "conf.level")
-    attr(bound_data, "grouping_levels") <- attr(data, "grouping_levels")
-    bound_data
+  forest_data <- if (inherits(data, "forest_data")) {
+    as_forest_data(
+      data,
+      exponentiate = exponentiate,
+      term_labels = term_labels,
+      sort_terms = sort_terms
+    )
   } else if (is.data.frame(data)) {
     as_forest_data(
       data = data,
@@ -191,36 +185,43 @@ ggforestplot <- function(data,
       label = label,
       term_labels = term_labels,
       group = group,
+      subgroup = subgroup,
       grouping = facet,
       separate_groups = separate_groups,
       n = n,
       events = events,
       p.value = p.value,
-      exponentiate = isTRUE(exponentiate),
+      p_method = p_method,
+      exponentiate = exponentiate,
+      conf.level = conf.level,
       sort_terms = sort_terms
     )
   } else {
-    tidy_forest_model(
-      model = data,
+    if (!is.null(subgroup)) {
+      stop(
+        paste0(
+          "For fitted models, estimate subgroup effects with ",
+          "`tidy_forest_model(model, subgroup = ..., focal = ...)` before ",
+          "calling `ggforestplot()`."
+        ),
+        call. = FALSE
+      )
+    }
+    as_forest_data(
+      data,
       exponentiate = exponentiate,
+      conf.level = conf.level,
       term_labels = term_labels,
       sort_terms = sort_terms
     )
   }
-  plot_exponentiate <- isTRUE(attr(forest_data, "exponentiate"))
-  estimate_label <- attr(forest_data, "estimate_label")
-  axis_label <- attr(forest_data, "axis_label")
-  column_mapping <- attr(forest_data, "column_mapping")
+  metadata <- forest_metadata(forest_data)
+  plot_exponentiate <- identical(metadata$axis_transform, "log10")
+  estimate_label <- metadata$effect_label
+  axis_label <- forest_axis_label(metadata)
+  column_mapping <- metadata$column_mapping
 
-  if (is.null(estimate_label)) {
-    estimate_label <- "Estimate"
-  }
-
-  if (is.null(axis_label)) {
-    axis_label <- if (isTRUE(plot_exponentiate)) "Estimate (log scale)" else "Estimate"
-  }
-
-  default_ref_line <- if (isTRUE(plot_exponentiate)) 1 else 0
+  default_ref_line <- metadata$reference_value
 
   if (ref_line_missing) {
     ref_line <- default_ref_line
@@ -248,18 +249,21 @@ ggforestplot <- function(data,
   }
 
   display_data <- build_forest_plot_data(forest_data)
-  forest_data <- display_data$plot_data
+  forest_data <- display_data$forest_data
+  plot_data <- display_data$plot_data
+  estimate_data <- plot_data[plot_data$row_type == "estimate", , drop = FALSE]
   stripe_data <- display_data$stripe_data
   separator_data <- display_data$separator_data
   plot_stripe_data <- stripe_data
   plot_x_limits <- NULL
   stripe_layer_index <- NULL
+  separator_layer_index <- NULL
 
   if (!is.null(ci_limits)) {
     plot_x_limits <- ci_limits
   } else if (isTRUE(plot_exponentiate)) {
     plot_x_limits <- default_plot_background_limits(
-      forest_data,
+      estimate_data,
       exponentiate = plot_exponentiate,
       include_zero = draw_ref_line,
       ref_line = ref_line
@@ -272,11 +276,11 @@ ggforestplot <- function(data,
   }
 
   ci_plot_data <- build_ci_plot_data(
-    forest_data,
+    estimate_data,
     ci_limits = ci_limits,
     exponentiate = plot_exponentiate
   )
-  has_groups <- any(!is.na(forest_data$group) & nzchar(forest_data$group))
+  has_groups <- has_table_values(estimate_data, "group")
   dodge <- ggplot2::position_dodge(width = dodge_width)
   point_mapping <- if (has_groups) {
     ggplot2::aes(
@@ -308,6 +312,18 @@ ggforestplot <- function(data,
   }
 
   p <- ggplot2::ggplot(ci_plot_data, point_mapping)
+  header_data <- plot_data[
+    plot_data$row_type == "subgroup_header",
+    ,
+    drop = FALSE
+  ]
+  if (nrow(header_data) > 0L) {
+    p <- p + ggplot2::geom_blank(
+      data = plot_data,
+      mapping = ggplot2::aes(y = .data$row_key),
+      inherit.aes = FALSE
+    )
+  }
 
   if (isTRUE(striped_rows)) {
     p <- p + ggplot2::geom_rect(
@@ -335,6 +351,7 @@ ggforestplot <- function(data,
       colour = separator_line_colour,
       linewidth = separator_line_size
     )
+    separator_layer_index <- length(p$layers)
   }
 
   left_arrow_data <- ci_plot_data[ci_plot_data$ci_truncated_left, , drop = FALSE]
@@ -500,12 +517,13 @@ ggforestplot <- function(data,
     )
   }
 
+  p <- p + ggplot2::geom_point(
+    size = point_size,
+    shape = point_shape,
+    position = dodge
+  )
+
   p <- p +
-    ggplot2::geom_point(
-      size = point_size,
-      shape = point_shape,
-      position = dodge
-    ) +
     ggplot2::scale_y_discrete(
       labels = display_data$axis_labels,
       drop = TRUE
@@ -558,6 +576,14 @@ ggforestplot <- function(data,
     )
   }
 
+  if (isTRUE(has_groups)) {
+    p <- p + ggplot2::scale_colour_discrete(
+      breaks = function(values) values[!is.na(values)],
+      na.translate = TRUE,
+      na.value = "black"
+    )
+  }
+
   p <- p + ggplot2::labs(
     x = axis_label,
     y = NULL,
@@ -566,12 +592,16 @@ ggforestplot <- function(data,
 
   p$ggforestplotR_state <- list(
     forest_data = forest_data,
+    display_data = plot_data,
+    full_forest_data = forest_data,
+    full_display_data = plot_data,
     column_mapping = column_mapping,
     stripe_data = stripe_data,
     stripe_layer_index = stripe_layer_index,
+    separator_data = separator_data,
+    separator_layer_index = separator_layer_index,
     has_groupings = display_data$has_groupings,
     facet_strip_position = facet_strip_position,
-    grouping_strip_position = facet_strip_position,
     defaults = list(
       striped_rows = striped_rows,
       stripe_fill = stripe_fill,
@@ -580,10 +610,12 @@ ggforestplot <- function(data,
       exponentiate = plot_exponentiate,
       estimate_label = estimate_label,
       axis_label = axis_label,
+      conf.level = metadata$conf_level,
       ref_line = ref_line,
       ref_label = ref_label,
       ci_limits = ci_limits,
-      ci_arrows = ci_arrows
+      ci_arrows = ci_arrows,
+      dodge_width = dodge_width
     )
   )
 

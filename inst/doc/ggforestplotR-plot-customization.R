@@ -29,6 +29,46 @@ ggforestplot(
   striped_rows = TRUE
 )
 
+## ----mixed-subgroups----------------------------------------------------------
+mixed_coefs <- tibble::tribble(
+  ~term,    ~subgroup, ~estimate, ~conf.low, ~conf.high,
+  "Age",    NA_character_, 1.03,      1.01,       1.05,
+  "White",  "Race",        1.01,      0.95,       1.07,
+  "Black",  "Race",        0.89,      0.80,       0.99,
+  "BMI",    NA_character_, 0.97,      0.94,       1.00,
+  "Female", "Sex",         0.96,      0.89,       1.04,
+  "Male",   "Sex",         0.98,      0.92,       1.06
+)
+
+ggforestplot(
+  mixed_coefs,
+  term = "term",
+  subgroup = "subgroup",
+  estimate = "estimate",
+  conf.low = "conf.low",
+  conf.high = "conf.high",
+  exponentiate = TRUE,
+  striped_rows = TRUE
+) +
+  add_forest_table()
+
+## ----fitted-subgroups---------------------------------------------------------
+fit <- lm(wt ~ mpg*as.factor(cyl) + hp, data = mtcars)
+
+fit |>
+  tidy_forest_model(subgroup = "auto", focal = "mpg", p_method = "overall") |>
+    ggforestplot(striped_rows = T) +
+    add_forest_table(columns = c("term", "estimate", "p.value"))
+
+## ----subgroup-categorical-----------------------------------------------------
+fit2 <- lm(wt ~ as.factor(gear)*as.factor(cyl) + hp + am, data = mtcars)
+
+fit2 |>
+  tidy_forest_model(subgroup = "gear", focal = "cyl", p_method = "level") |>
+  ggforestplot(striped_rows = T) +
+  theme(legend.position = "top") +
+  add_forest_table(columns = c("term", "estimate", "p.value"))
+
 ## ----separators---------------------------------------------------------------
 block_coefs <- data.frame(
   term = c("race_black", "race_white", "race_other", "age", "bmi"),
@@ -54,7 +94,6 @@ ggforestplot(
   coefs,
   facet = "section",
   facet_strip_position = "right",
-  n = "sample_size",
   p.value = "p_value",
   striped_rows = TRUE,
   term_labels = c("Smoking" = "Smoking status")
@@ -93,7 +132,8 @@ ggforestplot(
     column_labels = c("estimate" = "Beta [95% CI]"),
     estimate_fmt = "{estimate} [{conf.low}, {conf.high}]",
     estimate_digits = 2,
-    interval_digits = 3
+    interval_digits = 3,
+    p_digits = 2
   ) 
 
 ## ----logistic-regression-data-------------------------------------------------
@@ -128,21 +168,23 @@ comparison_coefs <- data.frame(
   estimate = c(0.12, -0.10, 0.18, 0.30, 0.46, 0.08, -0.05, 0.24, 0.40, 0.58),
   conf.low = c(0.03, -0.18, 0.04, 0.10, 0.18, 0.00, -0.13, 0.10, 0.20, 0.30),
   conf.high = c(0.21, -0.02, 0.32, 0.50, 0.74, 0.16, 0.03, 0.38, 0.60, 0.86),
-  model = rep(c("Model A", "Model B"), each = 5),
-  section = rep(c("Clinical", "Clinical", "Clinical", "Tumor", "Tumor"), 2)
+  model = rep(c("A", "B"), each = 5)
 )
 
 ggforestplot(
   comparison_coefs,
   group = "model",
-  facet = "section",
   striped_rows = TRUE,
-  dodge_width = 0.5,
-  facet_strip_position = "right"
+  dodge_width = 0.5
 ) +
   theme(legend.position = "top") +
   scale_color_manual(values = c("#1F968BFF", "#453781FF")) +
-  add_forest_table()
+  labs(color = "Model") +
+  add_forest_table(
+    column_labels = c("term" = "Term", 
+                      "model" = "Model", 
+                      "estimate"  = "Estimate (95% CI)")
+    )
 
 ## ----bind-models, fig.width=8, fig.height=4.5, fig.dpi=300--------------------
 fit1 <- lm(mpg ~ cyl, data = mtcars)
@@ -150,12 +192,15 @@ fit2 <- lm(mpg ~ cyl + disp, data = mtcars)
 fit3 <- lm(mpg ~ cyl + disp + wt, data = mtcars)
 
 bound_models <- bind_forest_models(list(fit1,fit2,fit3), 
-                                   model_labels = c("Unadjusted", "Adjusted", "Fully Adjusted"))
+                                   model_labels = c("Unadjusted", 
+                                                    "Adjusted", 
+                                                    "Fully Adjusted"))
 
 ggforestplot(bound_models, striped_rows = T, p.value = "p.value") +
   scale_x_continuous(limits = c(-6,1)) +
   theme(legend.position = "top") +
   scale_color_manual(values = c("#1F968BFF", "#453781FF", "#FDE725FF")) +
-  add_forest_table(columns = c("term", "estimate", "p.value"),
-                   p_digits = 4)
+  add_forest_table(columns = c("term", "model","estimate", "p.value"),
+                   p_digits = 4,
+                   )
 

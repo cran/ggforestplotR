@@ -3,7 +3,8 @@
 #' Standardizes a coefficient table into the internal forest-plot data
 #' structure used throughout `ggforestplotR`.
 #'
-#' @param data A data frame containing coefficient estimates and intervals.
+#' @param data A data frame or data-frame subclass containing coefficient
+#'   estimates and intervals. Tibbles and `data.table` objects are supported.
 #' @param term Column name holding the model term identifier.
 #' @param estimate Column name holding the point estimate.
 #' @param conf.low Column name holding the lower confidence bound.
@@ -13,7 +14,26 @@
 #'   Names should match values in the term column and values are the labels to
 #'   display.
 #' @param group Optional column name used for color-grouping multiple
-#'   estimates per row.
+#'   estimates per row. If this column is a factor, its levels control the
+#'   group legend and vertical dodge order.
+#' @param subgroup For data frames, an optional column name defining
+#'   presentation-only hierarchical subgroup blocks. Missing or empty values
+#'   identify ordinary standalone estimates. Rows with the same non-empty
+#'   value must form one contiguous block within each facet. When `p.value` is
+#'   mapped, the first nonmissing value for each subgroup and estimate group,
+#'   when applicable, is displayed on its parent row; child p-value cells are
+#'   suppressed. Data-frame subgroups are never inferred and do not calculate
+#'   model contrasts. For fitted-model methods, use `"auto"` to detect one
+#'   unambiguous continuous-by-factor interaction, or supply a factor predictor
+#'   name together with `focal` to derive covariance-aware post-estimation
+#'   subgroup effects through `marginaleffects`. Fitted-model subgroup rows use
+#'   the canonical `p.value` column for either the omnibus interaction test or
+#'   row-level effect tests, according to `p_method`, so they can share a table
+#'   column with ordinary coefficient p-values.
+#' @param focal For fitted-model methods, the predictor whose conditional
+#'   effect is estimated within each subgroup level. It may be continuous or a
+#'   factor. Factor effects compare each non-reference level with the first
+#'   level. Ignored for data-frame methods.
 #' @param grouping Optional column name used to split rows into grouped plot
 #'   sections.
 #' @param separate_groups Optional column name used to identify labeled
@@ -23,14 +43,41 @@
 #' @param events Optional column name holding event counts or event labels for
 #'   table helpers.
 #' @param p.value Optional column name holding p-values.
-#' @param exponentiate Logical; if `TRUE`, require positive values for
-#'   estimates and intervals.
+#' @param p_method Subgroup p-value placement. `"overall"` displays one
+#'   omnibus or block-level p-value on the subgroup header; `"level"` keeps
+#'   p-values on the individual subgroup estimate rows. For fitted-model
+#'   methods, this also selects whether `p.value` contains the omnibus
+#'   interaction test or the post-estimation test for each derived effect.
+#' @param exponentiate Compatibility argument. `TRUE` is equivalent to
+#'   `estimate_scale = "ratio"`; `FALSE` is equivalent to
+#'   `estimate_scale = "identity"` when `estimate_scale` is not supplied.
+#' @param estimate_scale Semantic scale of the stored estimates. One of
+#'   `"identity"`, `"log"`, `"ratio"`, `"probability"`, or
+#'   `"risk_difference"`.
+#' @param axis_transform Transformation used for the plotting axis. Defaults
+#'   to `"log10"` for ratios and `"identity"` otherwise.
+#' @param effect_label Short label for the effect measure, such as `"Beta"`,
+#'   `"OR"`, `"HR"`, `"RR"`, or `"RD"`.
+#' @param conf.level Confidence level represented by the interval columns, or
+#'   `NA` when it is unknown.
+#' @param reference_value Numeric null/reference value, or `NULL` when the
+#'   effect measure has no universal reference value.
+#' @param source_model Optional character vector identifying the source model
+#'   class. The complete fitted model is not retained.
+#' @param source_package Optional package name identifying the model source.
+#' @param conf.int Logical; model methods require `TRUE` because forest data
+#'   include confidence-interval columns.
+#' @param intercept Logical; for model methods, whether to retain the
+#'   intercept term.
 #' @param sort_terms How to sort rows: `"none"`, `"descending"`, or
-#'   `"ascending"`.
+#'   `"ascending"`. Subgroup hierarchies require `"none"` so their source order
+#'   is preserved.
+#' @param ... Arguments passed to an `as_forest_data()` method.
 #'
-#' @return A standardized data frame ready for [ggforestplot()] and the table
-#'   composition helpers. Original dataframe columns are retained for table
-#'   helpers so they can be displayed with `add_forest_table(columns = ...)`.
+#' @return A `forest_data` data-frame subclass ready for [ggforestplot()] and
+#'   the table composition helpers. Original data-frame columns are retained
+#'   for table helpers so they can be displayed with
+#'   `add_forest_table(columns = ...)`.
 #' @export
 #'
 #' @examples
@@ -48,26 +95,143 @@
 #'   conf.low = "lower",
 #'   conf.high = "upper"
 #' )
-as_forest_data <- function(data,
-                           term,
-                           estimate,
-                           conf.low,
-                           conf.high,
-                           label = term,
-                           term_labels = NULL,
-                           group = NULL,
-                           grouping = NULL,
-                           separate_groups = NULL,
-                           n = NULL,
-                           events = NULL,
-                           p.value = NULL,
-                           exponentiate = FALSE,
-                           sort_terms = c("none", "descending", "ascending")) {
-  if (!is.data.frame(data)) {
-    stop("`data` must be a data frame.", call. = FALSE)
+as_forest_data <- function(data, ...) {
+  UseMethod("as_forest_data")
+}
+
+#' @rdname as_forest_data
+#' @export
+as_forest_data.forest_data <- function(data,
+                                       term_labels = NULL,
+                                       sort_terms = c("none", "descending", "ascending"),
+                                       exponentiate = NULL,
+                                       p_method = NULL,
+                                       ...) {
+  if (!is.null(exponentiate)) {
+    stop(
+      "`exponentiate` is already defined by the `forest_data` metadata.",
+      call. = FALSE
+    )
   }
 
   sort_terms <- match.arg(sort_terms)
+  metadata <- forest_metadata(data)
+  validate_forest_metadata(data, metadata)
+
+  out <- data
+  if (!"label" %in% names(out)) {
+    out$label <- out$term
+  }
+  if (!is.null(p_method)) {
+    stop(
+      "`p_method` is already defined by the `forest_data` metadata.",
+      call. = FALSE
+    )
+  }
+  subgroup_mapping <- metadata$column_mapping
+  has_explicit_subgroup_mapping <- is.character(subgroup_mapping) &&
+    "subgroup" %in% names(subgroup_mapping)
+  if ("subgroup" %in% names(out) && !has_explicit_subgroup_mapping) {
+    source_storage <- metadata$source_columns
+    source_subgroup_storage <- if (
+      is.character(source_storage) &&
+        "subgroup" %in% names(source_storage)
+    ) {
+      unname(source_storage[["subgroup"]])
+    } else {
+      NULL
+    }
+    if (identical(source_subgroup_storage, "subgroup")) {
+      stored_name <- "..source..subgroup"
+      while (stored_name %in% names(out)) {
+        stored_name <- paste0(stored_name, ".")
+      }
+      out[[stored_name]] <- out$subgroup
+      source_storage[["subgroup"]] <- stored_name
+      metadata$source_columns <- source_storage
+    }
+    out$subgroup <- NA_character_
+  } else if (!"subgroup" %in% names(out)) {
+    out$subgroup <- NA_character_
+  }
+  out$label <- apply_term_labels(out$term, out$label, term_labels)
+
+  out <- sort_forest_data(out, sort_terms = sort_terms)
+  validate_subgroup_blocks(out)
+  rownames(out) <- NULL
+  set_forest_metadata(out, metadata)
+}
+
+#' @rdname as_forest_data
+#' @export
+as_forest_data.data.frame <- function(data,
+                                      term,
+                                      estimate,
+                                      conf.low,
+                                      conf.high,
+                                      label = term,
+                                      term_labels = NULL,
+                                      group = NULL,
+                                      grouping = NULL,
+                                      separate_groups = NULL,
+                                      n = NULL,
+                                      events = NULL,
+                                      p.value = NULL,
+                                      exponentiate = NULL,
+                                      estimate_scale = NULL,
+                                      axis_transform = NULL,
+                                      effect_label = NULL,
+                                      conf.level = 0.95,
+                                      reference_value = NULL,
+                                      source_model = NULL,
+                                      source_package = NULL,
+                                      sort_terms = c("none", "descending", "ascending"),
+                                      subgroup = NULL,
+                                      p_method = c("overall", "level"),
+                                      ...) {
+  if (!inherits(data, "data.frame")) {
+    stop(
+      "`data` must be a data frame or data-frame subclass, such as a tibble or `data.table`.",
+      call. = FALSE
+    )
+  }
+  if (anyNA(names(data)) || any(!nzchar(names(data))) || anyDuplicated(names(data))) {
+    stop("`data` must have unique, non-empty column names.", call. = FALSE)
+  }
+
+  source_column_names <- names(data)
+  reference_value_missing <- missing(reference_value)
+  sort_terms <- match.arg(sort_terms)
+  p_method <- match.arg(p_method)
+
+  if (!is.null(exponentiate) &&
+      (!is.logical(exponentiate) || length(exponentiate) != 1L || is.na(exponentiate))) {
+    stop("`exponentiate` must be `NULL`, `TRUE`, or `FALSE`.", call. = FALSE)
+  }
+
+  if (is.null(estimate_scale)) {
+    estimate_scale <- if (isTRUE(exponentiate)) "ratio" else "identity"
+  } else {
+    estimate_scale <- match.arg(estimate_scale, forest_estimate_scales())
+
+    if (!is.null(exponentiate) &&
+        !identical(isTRUE(exponentiate), identical(estimate_scale, "ratio"))) {
+      stop(
+        "`exponentiate` and `estimate_scale` describe incompatible scales.",
+        call. = FALSE
+      )
+    }
+  }
+
+  if (is.null(axis_transform)) {
+    axis_transform <- default_axis_transform(estimate_scale)
+  }
+  if (is.null(effect_label)) {
+    effect_label <- default_effect_label(estimate_scale)
+  }
+  if (reference_value_missing) {
+    reference_value <- default_reference_value(estimate_scale)
+  }
 
   cols <- list(
     term = resolve_column(data, term, "term"),
@@ -76,6 +240,7 @@ as_forest_data <- function(data,
     conf.high = resolve_column(data, conf.high, "conf.high"),
     label = resolve_column(data, label, "label", required = FALSE),
     group = resolve_column(data, group, "group", required = FALSE),
+    subgroup = resolve_column(data, subgroup, "subgroup", required = FALSE),
     grouping = resolve_column(data, grouping, "grouping", required = FALSE),
     separate_groups = resolve_column(data, separate_groups, "separate_groups", required = FALSE),
     n = resolve_column(data, n, "n", required = FALSE),
@@ -107,8 +272,16 @@ as_forest_data <- function(data,
 
   out$group <- if (is.null(cols$group)) {
     NA_character_
+  } else if (is.factor(data[[cols$group]])) {
+    data[[cols$group]]
   } else {
     as.character(data[[cols$group]])
+  }
+
+  out$subgroup <- if (is.null(cols$subgroup)) {
+    NA_character_
+  } else {
+    as.character(data[[cols$subgroup]])
   }
 
   out$grouping <- if (is.null(cols$grouping)) {
@@ -141,26 +314,56 @@ as_forest_data <- function(data,
     as.numeric(data[[cols$p.value]])
   }
 
-  extra_cols <- setdiff(names(data), names(out))
+  canonical_columns <- names(out)
+  reserved_columns <- unique(c(
+    canonical_columns,
+    forest_display_reserved_columns()
+  ))
+  extra_cols <- setdiff(source_column_names, reserved_columns)
 
   for (extra in extra_cols) {
     out[[extra]] <- data[[extra]]
   }
 
-  out$.source_row <- seq_len(nrow(out))
+  source_storage <- stats::setNames(source_column_names, source_column_names)
+  conflicting_columns <- intersect(source_column_names, reserved_columns)
+
+  for (source_name in conflicting_columns) {
+    canonical_uses_source <- source_name %in% names(column_mapping) &&
+      identical(unname(column_mapping[[source_name]]), source_name)
+
+    if (!canonical_uses_source) {
+      stored_name <- paste0("..source..", source_name)
+      while (stored_name %in% names(out)) {
+        stored_name <- paste0(stored_name, ".")
+      }
+      out[[stored_name]] <- data[[source_name]]
+      source_storage[[source_name]] <- stored_name
+    }
+  }
+
   attr(out, "grouping_levels") <- grouping_levels
 
-  validate_forest_data(out, exponentiate = exponentiate)
+  validate_forest_data(out, exponentiate = identical(estimate_scale, "ratio"))
+  validate_subgroup_blocks(out)
 
   out <- sort_forest_data(out, sort_terms = sort_terms)
-  source_columns <- data[out$.source_row, , drop = FALSE]
-  out$.source_row <- NULL
+  validate_subgroup_blocks(out)
 
   rownames(out) <- NULL
-  attr(out, "exponentiate") <- isTRUE(exponentiate)
-  attr(out, "source_columns") <- source_columns
-  attr(out, "column_mapping") <- column_mapping
-  attr(out, "grouping_levels") <- grouping_levels
+  metadata <- new_forest_metadata(
+    estimate_scale = estimate_scale,
+    axis_transform = axis_transform,
+    effect_label = effect_label,
+    conf_level = conf.level,
+    reference_value = reference_value,
+    source_model = source_model,
+    source_package = source_package,
+    source_columns = source_storage,
+    column_mapping = column_mapping,
+    grouping_levels = grouping_levels,
+    p_method = p_method
+  )
 
-  out
+  new_forest_data(out, metadata)
 }

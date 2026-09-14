@@ -34,7 +34,18 @@
     stop("`plot` must be created by `ggforestplot()` before calling `add_split_table()`.", call. = FALSE)
   }
 
+  source_forest_data <- if (is.null(state$full_forest_data)) {
+    state$forest_data
+  } else {
+    state$full_forest_data
+  }
   state <- align_forest_state_to_plot_y_scale(state, plot)
+  plot <- align_forest_row_layers_to_state(plot, state)
+  display_data <- if (is.null(state$display_data)) {
+    state$forest_data
+  } else {
+    state$display_data
+  }
 
   if (is.null(digits)) {
     digits <- 2
@@ -79,10 +90,10 @@
     stripe_alpha <- state$defaults$stripe_alpha
   }
 
-  default_left <- default_split_left_columns(state$forest_data)
-  default_right <- default_split_right_columns(state$forest_data)
-  resolved_left <- if (is.null(left_columns)) default_left else normalize_table_columns(left_columns, data = state$forest_data)
-  resolved_right <- if (is.null(right_columns)) default_right else normalize_table_columns(right_columns, data = state$forest_data)
+  default_left <- default_split_left_columns(source_forest_data)
+  default_right <- default_split_right_columns(source_forest_data)
+  resolved_left <- if (is.null(left_columns)) default_left else normalize_table_columns(left_columns, data = source_forest_data)
+  resolved_right <- if (is.null(right_columns)) default_right else normalize_table_columns(right_columns, data = source_forest_data)
 
   if (length(resolved_left) == 0L) {
     stop(
@@ -107,21 +118,21 @@
     )
   }
 
-  if ("n" %in% c(resolved_left, resolved_right) && all(is.na(state$forest_data$n) | !nzchar(state$forest_data$n))) {
+  if ("n" %in% c(resolved_left, resolved_right) && all(is.na(source_forest_data$n) | !nzchar(source_forest_data$n))) {
     stop("An `n` column is required when split table columns include `n`.", call. = FALSE)
   }
 
   if ("events" %in% c(resolved_left, resolved_right) &&
-      all(is.na(state$forest_data$events) | !nzchar(state$forest_data$events))) {
+      all(is.na(source_forest_data$events) | !nzchar(source_forest_data$events))) {
     stop("An `events` column is required when split table columns include `events`.", call. = FALSE)
   }
 
-  if ("p" %in% c(resolved_left, resolved_right) && all(is.na(state$forest_data$p.value))) {
+  if ("p" %in% c(resolved_left, resolved_right) && all(is.na(source_forest_data$p.value))) {
     stop("A `p.value` column is required when split table columns include `p`.", call. = FALSE)
   }
 
   left_spec <- build_forest_table_data(
-    state$forest_data,
+    source_forest_data,
     term_header = term_header,
     n_header = n_header,
     events_header = events_header,
@@ -133,11 +144,12 @@
     p_digits = digits$p_digits,
     estimate_fmt = estimate_fmt,
     ci_fmt = ci_fmt,
-    columns = resolved_left
+    columns = resolved_left,
+    display_data = display_data
   )
 
   right_spec <- build_forest_table_data(
-    state$forest_data,
+    source_forest_data,
     term_header = term_header,
     n_header = n_header,
     events_header = events_header,
@@ -149,7 +161,8 @@
     p_digits = digits$p_digits,
     estimate_fmt = estimate_fmt,
     ci_fmt = ci_fmt,
-    columns = resolved_right
+    columns = resolved_right,
+    display_data = display_data
   )
 
   left_spec <- layout_split_table_spec(
@@ -185,7 +198,7 @@
     table_spec = left_spec,
     stripe_data = state$stripe_data,
     has_groupings = state$has_groupings,
-    grouping_strip_position = state$grouping_strip_position,
+    facet_strip_position = state$facet_strip_position,
     table_position = "left",
     striped_rows = striped_rows,
     stripe_fill = stripe_fill,
@@ -198,14 +211,19 @@
     header_hjust = 0,
     header_text_size = header_text_size,
     header_fontface = header_fontface,
-    header_family = header_family
+    header_family = header_family,
+    dodge_width = if (is.null(state$defaults$dodge_width)) {
+      0.6
+    } else {
+      state$defaults$dodge_width
+    }
   )
 
   right_plot <- build_forest_table_plot(
     table_spec = right_spec,
     stripe_data = state$stripe_data,
     has_groupings = state$has_groupings,
-    grouping_strip_position = state$grouping_strip_position,
+    facet_strip_position = state$facet_strip_position,
     table_position = "right",
     striped_rows = striped_rows,
     stripe_fill = stripe_fill,
@@ -218,7 +236,12 @@
     header_hjust = 1,
     header_text_size = header_text_size,
     header_fontface = header_fontface,
-    header_family = header_family
+    header_family = header_family,
+    dodge_width = if (is.null(state$defaults$dodge_width)) {
+      0.6
+    } else {
+      state$defaults$dodge_width
+    }
   )
 
   plot_theme_args <- list(
@@ -262,25 +285,35 @@
 #' @param plot A plot created by [ggforestplot()]. Leave as `NULL` to use
 #'   `+ add_split_table(...)` syntax.
 #' @param left_columns Optional explicit columns to place on the left side of
-#'   the forest plot. Accepts built-in names such as `"term"`, `"n"`,
+#'   the forest plot. Accepts built-in names such as `"term"`, `"group"`, `"n"`,
 #'   `"events"`, `"estimate"`, `"ci"`, and `"p"`, arbitrary original
 #'   dataframe columns, or numeric positions in the supplied data. `"conf.low"`
-#'   and `"conf.high"` are accepted as aliases for `"ci"`.
+#'   and `"conf.high"` are accepted as aliases for `"ci"`. The default grouped
+#'   layout includes `"group"` on the left. Its header defaults to the source
+#'   column supplied through `group =` for data frames and to `"Model"` for
+#'   [bind_forest_models()] output.
 #' @param right_columns Optional explicit columns to place on the right side
-#'   of the forest plot. Accepts built-in names such as `"estimate"`, `"ci"`,
-#'   and `"p"`, arbitrary original dataframe columns, or numeric positions in
+#'   of the forest plot. Accepts built-in names such as `"group"`, `"estimate"`,
+#'   `"ci"`, and `"p"`, arbitrary original dataframe columns, or numeric positions in
 #'   the supplied data. `"conf.low"` and `"conf.high"` are accepted as aliases
 #'   for `"ci"`.
-#' @param term_header Header text for the term column.
-#' @param n_header Header text for the `N` column.
-#' @param events_header Header text for the `Events` column.
+#' @param term_header Deprecated. Use the corresponding entry in
+#'   `column_labels`, such as `column_labels = c(term = "Variable")`.
+#' @param n_header Deprecated. Use
+#'   `column_labels = c(n = "N")` instead.
+#' @param events_header Deprecated. Use
+#'   `column_labels = c(events = "Events")` instead.
 #' @param estimate_label Header label for the estimate column. Defaults to the
 #'   model-derived label when available.
-#' @param p_header Header text for the p-value column.
+#' @param p_header Deprecated. Use
+#'   `column_labels = c(p = "P-value")` instead.
 #' @param column_labels Optional named vector used to relabel table column
 #'   headers. Names should match values supplied to `left_columns` or
-#'   `right_columns` after column resolution, such as `"term"`, `"estimate"`,
-#'   `"ci"`, `"p"`, or an arbitrary original dataframe column.
+#'   `right_columns` after column resolution, such as `"term"`, `"group"`, `"estimate"`,
+#'   `"ci"`, `"p"`, or an arbitrary original dataframe column. For grouped
+#'   data frames, either `"group"` or the source column supplied through
+#'   `group =` can relabel the group column. Use this argument instead of the
+#'   deprecated dedicated header arguments.
 #' @param digits Deprecated. Number of digits used when formatting estimates
 #'   and p-values. Defaults to `2`. Use `estimate_digits`, `interval_digits`,
 #'   and `p_digits` for separate control.
@@ -374,6 +407,13 @@ add_split_table <- function(plot = NULL,
                             left_width = NULL,
                             plot_width = NULL,
                             right_width = NULL) {
+  warn_deprecated_table_headers(c(
+    term_header = !missing(term_header),
+    n_header = !missing(n_header),
+    events_header = !missing(events_header),
+    p_header = !missing(p_header)
+  ))
+
   if (!missing(digits)) {
     warn_deprecated_argument("digits", "`estimate_digits`, `interval_digits`, and `p_digits`")
   }
