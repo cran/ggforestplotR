@@ -16,6 +16,12 @@
 #' @param group Optional column name used for color-grouping estimates. If this
 #'   column is a factor, its levels control the group legend and vertical dodge
 #'   order.
+#' @param row_type Optional data-frame column mapping for semantic row types.
+#'   `"estimate"` and `"summary"` rows draw points and intervals;
+#'   `"reference"`, `"header"`, and `"spacer"` rows occupy display space
+#'   without geometry. Existing `forest_data` objects define this internally.
+#'   Summary rows are currently drawn with the same point and interval geometry
+#'   as estimate rows; the row type is recorded for tables and downstream styling.
 #' @param subgroup Optional column name defining hierarchical subgroup blocks.
 #'   Missing or empty values identify ordinary standalone estimates. Each
 #'   non-empty subgroup must form one contiguous block within a facet. This is
@@ -41,16 +47,22 @@
 #'   `"overall"` displays one p-value on each subgroup header; `"level"`
 #'   displays p-values on the subgroup estimate rows. Fitted-model subgroup
 #'   data inherit this choice from [tidy_forest_model()].
-#' @param exponentiate Logical; if `TRUE`, transform the estimates and draw the
-#'   axis on the log scale with the reference line at 1. For model objects,
-#'   `NULL` uses the canonical scale when it can be inferred, such as hazard
-#'   ratios for Cox models.
+#' @param exponentiate For fitted models, `TRUE` exponentiates the coefficients
+#'   (e.g. log-odds to odds ratios) and `NULL` uses the model's conventional scale,
+#'   such as hazard ratios for Cox models. For data frames, `exponentiate` does
+#'   **not** transform anything: `TRUE` declares that the estimate and interval
+#'   columns are already ratios, which draws a log10 axis with the reference line
+#'   at 1. Exponentiate log-scale columns yourself before plotting them as ratios.
 #' @param conf.level Confidence level represented by model or data-frame
 #'   interval columns. Defaults to `0.95`.
 #' @param sort_terms How to sort rows: `"none"`, `"descending"`, or
 #'   `"ascending"`. Subgroup hierarchies require `"none"` so their source order
 #'   is preserved.
-#' @param point_size Point size for coefficient markers.
+#' @param point_size A finite non-negative number for a constant marker size,
+#'   or a single column name for sizes mapped from numeric data. Mapped values
+#'   must be finite and non-negative on estimate and summary rows. Column-based
+#'   sizes use the standard ggplot2 size scale; customize them with
+#'   [ggplot2::scale_size_continuous()] or [ggplot2::scale_size_area()].
 #' @param point_shape Shape used for coefficient markers.
 #' @param linewidth Line width for confidence intervals.
 #' @param line_size Deprecated. Use `linewidth` instead.
@@ -70,7 +82,8 @@
 #'   around each labeled block identified by `separate_groups`.
 #' @param separator_line_linetype Line type used for separator lines.
 #' @param separator_line_colour Colour used for separator lines.
-#' @param separator_line_size Line width used for separator lines.
+#' @param separator_linewidth Line width used for separator lines.
+#' @param separator_line_size Deprecated. Use `separator_linewidth` instead.
 #' @param striped_rows Logical; if `TRUE`, shade alternating rows.
 #' @param stripe_fill Fill color used for shaded rows.
 #' @param stripe_colour Border color for shaded rows.
@@ -81,7 +94,8 @@
 #'   ratios.
 #' @param ref_label Optional label drawn alongside the reference line.
 #' @param ref_linetype Line type for the reference line.
-#' @param ref_color Color for the reference line.
+#' @param ref_colour Colour for the reference line.
+#' @param ref_color Deprecated. Use `ref_colour` instead.
 #'
 #' @return A `ggplot` object. Use standard `ggplot2` functions such as
 #'   [ggplot2::labs()] for plot labels, and add composition helpers after
@@ -129,7 +143,7 @@ ggforestplot <- function(data,
                          separate_lines = FALSE,
                          separator_line_linetype = 2,
                          separator_line_colour = "black",
-                         separator_line_size = 0.4,
+                         separator_linewidth = 0.4,
                          striped_rows = FALSE,
                          stripe_fill = "grey95",
                          stripe_colour = NA,
@@ -137,9 +151,32 @@ ggforestplot <- function(data,
                          ref_line = NULL,
                          ref_label = NULL,
                          ref_linetype = 2,
-                         ref_color = "grey60",
+                         ref_colour = "grey60",
                          subgroup = NULL,
-                         p_method = c("overall", "level")) {
+                         p_method = c("overall", "level"),
+                         row_type = NULL,
+                         ref_color = NULL,
+                         separator_line_size = NULL) {
+  if (!missing(ref_color)) {
+    if (!missing(ref_colour)) {
+      stop(
+        "Use only one of `ref_colour` or deprecated `ref_color`.",
+        call. = FALSE
+      )
+    }
+    warn_deprecated_argument("ref_color", "`ref_colour`")
+    ref_colour <- ref_color
+  }
+  if (!missing(separator_line_size)) {
+    if (!missing(separator_linewidth)) {
+      stop(
+        "Use only one of `separator_linewidth` or deprecated `separator_line_size`.",
+        call. = FALSE
+      )
+    }
+    warn_deprecated_argument("separator_line_size", "`separator_linewidth`")
+    separator_linewidth <- separator_line_size
+  }
   ref_line_missing <- missing(ref_line)
   conf_level_missing <- missing(conf.level)
   p_method_missing <- missing(p_method)
@@ -167,6 +204,12 @@ ggforestplot <- function(data,
   if (inherits(data, "forest_data") && !p_method_missing) {
     stop("`p_method` is already defined by the `forest_data` metadata.", call. = FALSE)
   }
+  if (!is.null(row_type) && !is.data.frame(data)) {
+    stop("`row_type` is only a mapping for data-frame input.", call. = FALSE)
+  }
+  if (!is.null(row_type) && inherits(data, "forest_data")) {
+    stop("`row_type` is already defined by the `forest_data` object.", call. = FALSE)
+  }
 
   forest_data <- if (inherits(data, "forest_data")) {
     as_forest_data(
@@ -186,7 +229,8 @@ ggforestplot <- function(data,
       term_labels = term_labels,
       group = group,
       subgroup = subgroup,
-      grouping = facet,
+      row_type = row_type,
+      facet = facet,
       separate_groups = separate_groups,
       n = n,
       events = events,
@@ -220,6 +264,8 @@ ggforestplot <- function(data,
   estimate_label <- metadata$effect_label
   axis_label <- forest_axis_label(metadata)
   column_mapping <- metadata$column_mapping
+  group_title <- default_group_table_header(forest_data)
+  point_size_column <- resolve_point_size_column(forest_data, point_size)
 
   default_ref_line <- metadata$reference_value
 
@@ -251,7 +297,9 @@ ggforestplot <- function(data,
   display_data <- build_forest_plot_data(forest_data)
   forest_data <- display_data$forest_data
   plot_data <- display_data$plot_data
-  estimate_data <- plot_data[plot_data$row_type == "estimate", , drop = FALSE]
+  geometry_data <- plot_data[
+    plot_data$row_type %in% forest_geometry_row_types(), , drop = FALSE
+  ]
   stripe_data <- display_data$stripe_data
   separator_data <- display_data$separator_data
   plot_stripe_data <- stripe_data
@@ -263,7 +311,7 @@ ggforestplot <- function(data,
     plot_x_limits <- ci_limits
   } else if (isTRUE(plot_exponentiate)) {
     plot_x_limits <- default_plot_background_limits(
-      estimate_data,
+      geometry_data,
       exponentiate = plot_exponentiate,
       include_zero = draw_ref_line,
       ref_line = ref_line
@@ -276,12 +324,12 @@ ggforestplot <- function(data,
   }
 
   ci_plot_data <- build_ci_plot_data(
-    estimate_data,
+    geometry_data,
     ci_limits = ci_limits,
     exponentiate = plot_exponentiate
   )
-  has_groups <- has_table_values(estimate_data, "group")
-  dodge <- ggplot2::position_dodge(width = dodge_width)
+  has_groups <- has_table_values(geometry_data, "group")
+  dodge <- position_forest_dodge(width = dodge_width)
   point_mapping <- if (has_groups) {
     ggplot2::aes(
       x = .data$estimate,
@@ -312,12 +360,7 @@ ggforestplot <- function(data,
   }
 
   p <- ggplot2::ggplot(ci_plot_data, point_mapping)
-  header_data <- plot_data[
-    plot_data$row_type == "subgroup_header",
-    ,
-    drop = FALSE
-  ]
-  if (nrow(header_data) > 0L) {
+  if (any(plot_data$row_type != "estimate")) {
     p <- p + ggplot2::geom_blank(
       data = plot_data,
       mapping = ggplot2::aes(y = .data$row_key),
@@ -346,10 +389,9 @@ ggforestplot <- function(data,
     p <- p + ggplot2::geom_hline(
       data = separator_data,
       mapping = ggplot2::aes(yintercept = .data$yintercept),
-      inherit.aes = FALSE,
       linetype = separator_line_linetype,
       colour = separator_line_colour,
-      linewidth = separator_line_size
+      linewidth = separator_linewidth
     )
     separator_layer_index <- length(p$layers)
   }
@@ -377,22 +419,28 @@ ggforestplot <- function(data,
 
     if (nrow(complete_ci_data) > 0L) {
       p <- p + ggplot2::geom_errorbar(
-        data = complete_ci_data,
+        data = ci_plot_data,
         mapping = ci_mapping,
         width = staple_width,
         linewidth = linewidth,
-        position = dodge,
+        position = position_forest_dodge(
+          dodge_width,
+          !ci_plot_data$ci_truncated_left & !ci_plot_data$ci_truncated_right
+        ),
         orientation = "y"
       )
     }
 
     if (nrow(truncated_ci_data) > 0L) {
       p <- p + ggplot2::geom_errorbar(
-        data = truncated_ci_data,
+        data = ci_plot_data,
         mapping = ci_mapping,
         width = 0,
         linewidth = linewidth,
-        position = dodge,
+        position = position_forest_dodge(
+          dodge_width,
+          ci_plot_data$ci_truncated_left | ci_plot_data$ci_truncated_right
+        ),
         orientation = "y"
       )
     }
@@ -434,22 +482,28 @@ ggforestplot <- function(data,
 
     if (nrow(low_staple_data) > 0L) {
       p <- p + ggplot2::geom_errorbar(
-        data = low_staple_data,
+        data = ci_plot_data,
         mapping = low_staple_mapping,
         width = staple_width,
         linewidth = linewidth,
-        position = dodge,
+        position = position_forest_dodge(
+          dodge_width,
+          !ci_plot_data$ci_truncated_left & ci_plot_data$ci_truncated_right
+        ),
         orientation = "y"
       )
     }
 
     if (nrow(high_staple_data) > 0L) {
       p <- p + ggplot2::geom_errorbar(
-        data = high_staple_data,
+        data = ci_plot_data,
         mapping = high_staple_mapping,
         width = staple_width,
         linewidth = linewidth,
-        position = dodge,
+        position = position_forest_dodge(
+          dodge_width,
+          ci_plot_data$ci_truncated_left & !ci_plot_data$ci_truncated_right
+        ),
         orientation = "y"
       )
     }
@@ -481,12 +535,14 @@ ggforestplot <- function(data,
       )
     }
     p <- p + ggplot2::geom_segment(
-      data = left_arrow_data,
+      data = ci_plot_data,
       mapping = left_arrow_mapping,
       inherit.aes = FALSE,
       linewidth = linewidth,
       arrow = arrow_spec,
-      position = dodge
+      position = position_forest_dodge(
+        dodge_width, ci_plot_data$ci_truncated_left
+      )
     )
   }
 
@@ -508,20 +564,33 @@ ggforestplot <- function(data,
       )
     }
     p <- p + ggplot2::geom_segment(
-      data = right_arrow_data,
+      data = ci_plot_data,
       mapping = right_arrow_mapping,
       inherit.aes = FALSE,
       linewidth = linewidth,
       arrow = arrow_spec,
-      position = dodge
+      position = position_forest_dodge(
+        dodge_width, ci_plot_data$ci_truncated_right
+      )
     )
   }
 
-  p <- p + ggplot2::geom_point(
-    size = point_size,
+  point_args <- list(
     shape = point_shape,
     position = dodge
   )
+  if (is.null(point_size_column)) {
+    point_args$size <- point_size
+  } else {
+    # Use source values before CI clipping adds its own derived columns.
+    point_args$data <- geometry_data
+    point_args$mapping <- ggplot2::aes(size = .data[[point_size_column]])
+  }
+  p <- p + do.call(ggplot2::geom_point, point_args)
+
+  if (!is.null(point_size_column)) {
+    p <- p + ggplot2::labs(size = point_size)
+  }
 
   p <- p +
     ggplot2::scale_y_discrete(
@@ -538,7 +607,7 @@ ggforestplot <- function(data,
     p <- p + ggplot2::geom_vline(
       xintercept = ref_line,
       linetype = ref_linetype,
-      colour = ref_color
+      colour = ref_colour
     )
 
     if (!is.null(ref_label)) {
@@ -550,7 +619,7 @@ ggforestplot <- function(data,
         angle = 90,
         hjust = 1.1,
         vjust = -0.4,
-        colour = ref_color
+        colour = ref_colour
       )
     }
   }
@@ -587,7 +656,7 @@ ggforestplot <- function(data,
   p <- p + ggplot2::labs(
     x = axis_label,
     y = NULL,
-    colour = if (has_groups) "Group" else NULL
+    colour = if (has_groups) group_title else NULL
   )
 
   p$ggforestplotR_state <- list(

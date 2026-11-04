@@ -1,4 +1,4 @@
-# ─── Column resolution ────────────────────────────────────────────────────────
+# --- Column resolution --------------------------------------------------------
 
 resolve_column <- function(data, column, arg, required = TRUE) {
   if (is.null(column)) {
@@ -22,7 +22,8 @@ resolve_column <- function(data, column, arg, required = TRUE) {
 forest_display_reserved_columns <- function() {
   c(
     "row_key", "grouping_panel", "row_type", "display_label",
-    ".forest_source_row", ".display_identity"
+    ".forest_source_row", ".display_identity",
+    ".forest_generated_subgroup_header"
   )
 }
 
@@ -36,7 +37,7 @@ forest_p_method <- function(data) {
   if (is.null(method)) "overall" else method
 }
 
-# ─── Data validation ──────────────────────────────────────────────────────────
+# --- Data validation ----------------------------------------------------------
 
 validate_forest_data <- function(data, exponentiate = FALSE) {
   required <- c("term", "estimate", "conf.low", "conf.high")
@@ -49,29 +50,54 @@ validate_forest_data <- function(data, exponentiate = FALSE) {
     )
   }
 
+  row_type <- if ("row_type" %in% names(data)) {
+    normalize_forest_row_type(data$row_type)
+  } else {
+    rep("estimate", nrow(data))
+  }
+  geometry <- row_type %in% forest_geometry_row_types()
   numeric_cols <- c("estimate", "conf.low", "conf.high")
 
+  if (!any(geometry)) {
+    stop("Forest data must contain at least one `estimate` or `summary` row.", call. = FALSE)
+  }
   for (col in numeric_cols) {
-    if (anyNA(data[[col]])) {
-      stop(sprintf("Column `%s` cannot contain missing values.", col), call. = FALSE)
+    if (!is.numeric(data[[col]]) ||
+        any(!is.finite(data[[col]][geometry]))) {
+      stop(sprintf("Column `%s` must contain finite numeric values for estimate and summary rows.", col), call. = FALSE)
     }
-
-    if (isTRUE(exponentiate) && any(data[[col]] <= 0)) {
+    if (any(!is.na(data[[col]][!geometry]))) {
+      stop("Reference, header, and spacer rows cannot contain estimate or confidence-interval values.", call. = FALSE)
+    }
+    if (isTRUE(exponentiate) && any(data[[col]][geometry] <= 0)) {
       stop(
-        "Ratio estimates and logarithmic axes require strictly positive `estimate`, `conf.low`, and `conf.high` values.",
+        paste0(
+          "Ratio estimates and logarithmic axes require strictly positive ",
+          "`estimate`, `conf.low`, and `conf.high` values. For data frames, ",
+          "`exponentiate = TRUE` declares values that are already ratios; ",
+          "exponentiate log-scale estimates before plotting."
+        ),
         call. = FALSE
       )
     }
   }
 
-  if (any(data$conf.low > data$conf.high)) {
+  if (any(data$conf.low[geometry] > data$conf.high[geometry])) {
     stop("`conf.low` cannot be greater than `conf.high`.", call. = FALSE)
+  }
+
+  labels <- if ("label" %in% names(data)) data$label else data$term
+  for (values in list(data$term, labels)) {
+    if (any(!is.na(row_type) & row_type != "spacer" &
+            (is.na(values) | !nzchar(trimws(as.character(values)))))) {
+      stop("Non-spacer rows require non-empty term and label values.", call. = FALSE)
+    }
   }
 
   invisible(data)
 }
 
-# ─── Column normalisation ────────────────────────────────────────────────────
+# --- Column normalisation ----------------------------------------------------
 
 normalize_table_columns <- function(columns, data = NULL) {
   if (is.null(columns)) {
@@ -353,6 +379,13 @@ sort_forest_data <- function(data, sort_terms = c("none", "descending", "ascendi
   has_subgroups <- "subgroup" %in% names(data) &&
     any(!is.na(data$subgroup) & nzchar(data$subgroup))
 
+  has_structured_rows <- "row_type" %in% names(data) &&
+    any(data$row_type != "estimate")
+
+  if (isTRUE(has_structured_rows)) {
+    stop("`sort_terms` must be \"none\" when structured `row_type` values are used so row order is preserved.", call. = FALSE)
+  }
+
   if (isTRUE(has_subgroups)) {
     stop(
       "`sort_terms` must be \"none\" when `subgroup` is used so source row order is preserved.",
@@ -484,13 +517,14 @@ infer_model_estimate_info <- function(model,
     family <- model_family$family
     link <- model_family$link
 
-    if (identical(family, "binomial") && identical(link, "logit")) {
+    is_binomial <- family %in% c("binomial", "quasibinomial")
+    if (isTRUE(is_binomial) && identical(link, "logit")) {
       auto_exponentiate <- TRUE
       canonical_label <- "OR"
-    } else if (identical(family, "binomial") && identical(link, "log")) {
+    } else if (isTRUE(is_binomial) && identical(link, "log")) {
       auto_exponentiate <- TRUE
       canonical_label <- "RR"
-    } else if (identical(family, "binomial") && identical(link, "identity")) {
+    } else if (isTRUE(is_binomial) && identical(link, "identity")) {
       estimate_scale <- "risk_difference"
       canonical_label <- "RD"
     } else if (identical(link, "log")) {
@@ -522,7 +556,7 @@ infer_model_estimate_info <- function(model,
   )
 }
 
-# ─── Formatting helpers ──────────────────────────────────────────────────────
+# --- Formatting helpers ------------------------------------------------------
 
 #' Shared logic for collapsing formatted values with optional group labels.
 #'
@@ -573,17 +607,19 @@ collapse_grouped_values <- function(formatted,
 }
 
 format_forest_p_values <- function(values, group = NULL, digits = 2, p_digits = digits,
-                                   force_group_labels = FALSE, align_groups = FALSE) {
+                                   force_group_labels = FALSE, align_groups = FALSE,
+                                   formatter = NULL) {
   p_digits <- resolve_table_digits(digits = digits, p_digits = p_digits)$p_digits
   values <- as.numeric(values)
   eps <- 10^(-p_digits)
-  formatted <- ifelse(
+  fallback <- function(values) ifelse(
     is.na(values),
     "",
     ifelse(values < eps, paste0("<", sprintf(paste0("%.", p_digits, "f"), eps)),
       sprintf(paste0("%.", p_digits, "f"), values)
     )
   )
+  formatted <- apply_table_formatter(values, formatter, fallback, key = "p")
   collapse_grouped_values(
     formatted,
     group,
@@ -598,7 +634,10 @@ format_forest_estimates <- function(estimate, conf.low, conf.high,
                                     interval_digits = digits,
                                     estimate_fmt = NULL,
                                     force_group_labels = FALSE,
-                                    align_groups = FALSE) {
+                                    align_groups = FALSE,
+                                    estimate_formatter = NULL,
+                                    conf_low_formatter = NULL,
+                                    conf_high_formatter = NULL) {
   digits <- resolve_table_digits(
     digits = digits,
     estimate_digits = estimate_digits,
@@ -611,9 +650,12 @@ format_forest_estimates <- function(estimate, conf.low, conf.high,
     stop("`estimate_fmt` must be a single character string.", call. = FALSE)
   }
 
-  estimate_text <- sprintf(paste0("%.", digits$estimate_digits, "f"), estimate)
-  conf_low_text <- sprintf(paste0("%.", digits$interval_digits, "f"), conf.low)
-  conf_high_text <- sprintf(paste0("%.", digits$interval_digits, "f"), conf.high)
+  estimate_text <- apply_table_formatter(estimate, estimate_formatter,
+    function(x) sprintf(paste0("%.", digits$estimate_digits, "f"), x), "estimate")
+  conf_low_text <- apply_table_formatter(conf.low, conf_low_formatter,
+    function(x) sprintf(paste0("%.", digits$interval_digits, "f"), x), "conf.low")
+  conf_high_text <- apply_table_formatter(conf.high, conf_high_formatter,
+    function(x) sprintf(paste0("%.", digits$interval_digits, "f"), x), "conf.high")
 
   formatted <- vapply(
     seq_along(estimate_text),
@@ -645,7 +687,9 @@ format_forest_intervals <- function(conf.low, conf.high,
                                     interval_digits = digits,
                                     ci_fmt = NULL,
                                     force_group_labels = FALSE,
-                                    align_groups = FALSE) {
+                                    align_groups = FALSE,
+                                    conf_low_formatter = NULL,
+                                    conf_high_formatter = NULL) {
   digits <- resolve_table_digits(
     digits = digits,
     interval_digits = interval_digits
@@ -657,8 +701,10 @@ format_forest_intervals <- function(conf.low, conf.high,
     stop("`ci_fmt` must be a single character string.", call. = FALSE)
   }
 
-  conf_low_text <- sprintf(paste0("%.", digits$interval_digits, "f"), conf.low)
-  conf_high_text <- sprintf(paste0("%.", digits$interval_digits, "f"), conf.high)
+  conf_low_text <- apply_table_formatter(conf.low, conf_low_formatter,
+    function(x) sprintf(paste0("%.", digits$interval_digits, "f"), x), "conf.low")
+  conf_high_text <- apply_table_formatter(conf.high, conf_high_formatter,
+    function(x) sprintf(paste0("%.", digits$interval_digits, "f"), x), "conf.high")
 
   formatted <- vapply(
     seq_along(conf_low_text),
@@ -687,9 +733,11 @@ format_forest_intervals <- function(conf.low, conf.high,
 format_forest_table_values <- function(values,
                                        group = NULL,
                                        force_group_labels = FALSE,
-                                       align_groups = FALSE) {
-  formatted <- as.character(values)
-  formatted[is.na(formatted)] <- ""
+                                       align_groups = FALSE,
+                                       formatter = NULL,
+                                       key = "value",
+                                       fallback = as.character) {
+  formatted <- apply_table_formatter(values, formatter, fallback, key)
   collapse_grouped_values(
     formatted,
     group,
@@ -698,7 +746,7 @@ format_forest_table_values <- function(values,
   )
 }
 
-# ─── Plot data construction (decomposed into single-purpose passes) ──────────
+# --- Plot data construction (decomposed into single-purpose passes) ----------
 
 observed_grouping_panels <- function(data, has_groupings) {
   if (!isTRUE(has_groupings)) {
@@ -804,31 +852,6 @@ make_panel_row_keys <- function(panel, labels, panel_key_labels) {
 #' panels and needs a unique internal key.
 #' @keywords internal
 #' @noRd
-assign_row_keys <- function(data, has_groupings) {
-  if (".display_identity" %in% names(data)) {
-    return(assign_hierarchical_row_keys(data, has_groupings))
-  }
-
-  panel_values <- observed_grouping_panels(data, has_groupings)
-  panel_key_labels <- labels_requiring_panel_keys(data, has_groupings)
-  data$row_key <- NA_character_
-  all_levels <- character()
-
-  for (pv in panel_values) {
-    idx <- if (has_groupings) which(data$grouping_panel == pv) else seq_len(nrow(data))
-    panel_labels <- unique(data$label[idx])
-
-    keys <- make_panel_row_keys(pv, panel_labels, panel_key_labels)
-    row_map <- stats::setNames(keys, panel_labels)
-
-    data$row_key[idx] <- unname(row_map[data$label[idx]])
-    all_levels <- c(all_levels, keys)
-  }
-
-  data$row_key <- factor(data$row_key, levels = all_levels)
-  data
-}
-
 assign_hierarchical_row_keys <- function(data, has_groupings) {
   panel_values <- observed_grouping_panels(data, has_groupings)
   panel_key_labels <- labels_requiring_panel_keys(data, has_groupings)
@@ -854,15 +877,9 @@ assign_hierarchical_row_keys <- function(data, has_groupings) {
     all_levels <- c(all_levels, keys)
   }
 
-  factor_levels <- if (
-    "row_type" %in% names(data) &&
-      any(data$row_type == "subgroup_header")
-  ) {
-    rev(all_levels)
-  } else {
-    all_levels
-  }
-  data$row_key <- factor(data$row_key, levels = factor_levels)
+  # Discrete y scales draw the first level at the bottom; reverse so rows read
+  # top-to-bottom in data order, matching the side tables.
+  data$row_key <- factor(data$row_key, levels = rev(all_levels))
   data
 }
 
@@ -870,24 +887,10 @@ assign_hierarchical_row_keys <- function(data, has_groupings) {
 #' @keywords internal
 #' @noRd
 build_axis_labels <- function(data, has_groupings) {
-  if ("display_label" %in% names(data)) {
-    row_levels <- levels(data$row_key)
-    first_rows <- match(row_levels, as.character(data$row_key))
-    return(stats::setNames(data$display_label[first_rows], row_levels))
-  }
-
-  panel_values <- observed_grouping_panels(data, has_groupings)
-  panel_key_labels <- labels_requiring_panel_keys(data, has_groupings)
-  labels <- character()
-
-  for (pv in panel_values) {
-    idx <- if (has_groupings) which(data$grouping_panel == pv) else seq_len(nrow(data))
-    panel_labels <- unique(data$label[idx])
-    keys <- make_panel_row_keys(pv, panel_labels, panel_key_labels)
-    labels <- c(labels, stats::setNames(panel_labels, keys))
-  }
-
-  labels
+  stopifnot("display_label" %in% names(data))
+  row_levels <- levels(data$row_key)
+  first_rows <- match(row_levels, as.character(data$row_key))
+  stats::setNames(data$display_label[first_rows], row_levels)
 }
 
 encode_display_identity <- function(row_type, subgroup, label) {
@@ -939,8 +942,12 @@ expand_subgroup_display_rows <- function(data, has_groupings) {
   display_data <- as_forest_display_frame(data)
   p_method <- forest_p_method(display_data)
   display_data$.forest_source_row <- seq_len(nrow(display_data))
-  display_data$row_type <- "estimate"
+  if (!"row_type" %in% names(display_data)) {
+    display_data$row_type <- "estimate"
+  }
+  display_data$.forest_generated_subgroup_header <- FALSE
   display_data$display_label <- display_data$label
+  display_data$display_label[display_data$row_type == "spacer"] <- ""
 
   has_subgroups <- "subgroup" %in% names(display_data) &&
     any(!is.na(display_data$subgroup) & nzchar(display_data$subgroup))
@@ -975,7 +982,8 @@ expand_subgroup_display_rows <- function(data, has_groupings) {
         header$label <- subgroup
         header$subgroup <- subgroup
         header$grouping_panel <- display_data$grouping_panel[row_index]
-        header$row_type <- "subgroup_header"
+        header$row_type <- "header"
+        header$.forest_generated_subgroup_header <- TRUE
         header$display_label <- subgroup
 
         block_end <- position
@@ -1043,7 +1051,8 @@ subgroup_header_rows <- function(data, header_row) {
 format_subgroup_header_p_values <- function(data,
                                             header_row,
                                             p_digits,
-                                            align_groups) {
+                                            align_groups,
+                                            formatter = NULL) {
   block <- subgroup_header_rows(data, header_row)
 
   if (nrow(block) == 0L) {
@@ -1055,7 +1064,7 @@ format_subgroup_header_p_values <- function(data,
       length(unique(block_values)) == 1L) {
     return(format_forest_p_values(
       block_values[[1L]],
-      p_digits = p_digits
+      p_digits = p_digits, formatter = formatter
     ))
   }
 
@@ -1064,7 +1073,7 @@ format_subgroup_header_p_values <- function(data,
   if (!isTRUE(has_groups)) {
     values <- block$p.value[!is.na(block$p.value)]
     value <- if (length(values) == 0L) NA_real_ else values[[1L]]
-    return(format_forest_p_values(value, p_digits = p_digits))
+    return(format_forest_p_values(value, p_digits = p_digits, formatter = formatter))
   }
 
   group_key <- ifelse(
@@ -1082,7 +1091,8 @@ format_subgroup_header_p_values <- function(data,
     values,
     group = group_levels,
     p_digits = p_digits,
-    align_groups = align_groups
+    align_groups = align_groups,
+    formatter = formatter
   )
 }
 
@@ -1214,14 +1224,23 @@ build_forest_plot_data <- function(data) {
   plot_data <- expand_subgroup_display_rows(forest_data, has_groupings)
   plot_data$.display_identity <- encode_display_identity(
     plot_data$row_type,
-    ifelse(plot_data$row_type == "estimate", plot_data$subgroup, NA_character_),
+    ifelse(plot_data$.forest_generated_subgroup_header |
+             plot_data$row_type %in% c("estimate", "reference", "summary"),
+           plot_data$subgroup, NA_character_),
     plot_data$label
   )
-  plot_data <- assign_row_keys(plot_data, has_groupings)
+  unique_source_rows <- plot_data$row_type == "spacer" |
+    (plot_data$row_type == "header" &
+       !plot_data$.forest_generated_subgroup_header)
+  plot_data$.display_identity[unique_source_rows] <- paste0(
+    plot_data$.display_identity[unique_source_rows],
+    "|source:", plot_data$.forest_source_row[unique_source_rows]
+  )
+  plot_data <- assign_hierarchical_row_keys(plot_data, has_groupings)
 
-  estimate_rows <- plot_data$row_type == "estimate"
-  source_rows <- plot_data$.forest_source_row[estimate_rows]
-  source_keys <- as.character(plot_data$row_key[estimate_rows])
+  original_rows <- !is.na(plot_data$.forest_source_row)
+  source_rows <- plot_data$.forest_source_row[original_rows]
+  source_keys <- as.character(plot_data$row_key[original_rows])
   forest_data$row_key <- factor(
     source_keys[match(seq_len(nrow(forest_data)), source_rows)],
     levels = levels(plot_data$row_key)
@@ -1243,7 +1262,7 @@ build_forest_plot_data <- function(data) {
   )
 }
 
-# ─── Table data construction ─────────────────────────────────────────────────
+# --- Table data construction -------------------------------------------------
 
 extract_trained_y_limits <- function(plot) {
   built <- tryCatch(
@@ -1266,7 +1285,8 @@ extract_trained_y_limits <- function(plot) {
   }), use.names = FALSE)
 
   limits <- as.character(limits)
-  limits <- limits[!is.na(limits) & nzchar(limits)]
+  # Empty keys are valid spacer rows and must also occupy a table row.
+  limits <- limits[!is.na(limits)]
 
   if (length(limits) == 0L) {
     return(NULL)
@@ -1346,6 +1366,17 @@ align_forest_state_to_row_levels <- function(state, requested_levels) {
   aligned_state
 }
 
+# Layers are ggproto environments shared between plots by `+`; clone before
+# replacing data so only the returned plot sees the new data.
+replace_layer_data <- function(plot, index, data) {
+  old <- plot$layers[[index]]
+  new <- rlang::env_clone(old)
+  class(new) <- class(old)
+  new$data <- data
+  plot$layers[[index]] <- new
+  plot
+}
+
 align_forest_row_layers_to_state <- function(plot, state) {
   stripe_index <- state$stripe_layer_index
   if (!is.null(stripe_index) && stripe_index <= length(plot$layers)) {
@@ -1360,13 +1391,13 @@ align_forest_row_layers_to_state <- function(plot, state) {
       new_stripes$xmin <- old_stripes$xmin[[1L]]
       new_stripes$xmax <- old_stripes$xmax[[1L]]
     }
-    plot$layers[[stripe_index]]$data <- new_stripes
+    plot <- replace_layer_data(plot, stripe_index, new_stripes)
   }
 
   separator_index <- state$separator_layer_index
   if (!is.null(separator_index) && separator_index <= length(plot$layers) &&
       !is.null(state$separator_data)) {
-    plot$layers[[separator_index]]$data <- state$separator_data
+    plot <- replace_layer_data(plot, separator_index, state$separator_data)
   }
 
   plot$ggforestplotR_state <- state
@@ -1386,6 +1417,8 @@ build_forest_table_data <- function(data,
                                     p_digits = NULL,
                                     estimate_fmt = NULL,
                                     ci_fmt = NULL,
+                                    formatters = NULL,
+                                    reference_text = "Reference",
                                     column_labels = NULL,
                                     columns = NULL,
                                     display_data = data) {
@@ -1395,6 +1428,11 @@ build_forest_table_data <- function(data,
     interval_digits = interval_digits,
     p_digits = p_digits
   )
+  if (!is.character(reference_text) || length(reference_text) != 1L ||
+      is.na(reference_text)) {
+    stop("`reference_text` must be a single non-missing character string.", call. = FALSE)
+  }
+  formatters <- normalize_table_formatters(formatters, data)
   if (is.null(conf.level) && inherits(data, "forest_data")) {
     conf.level <- forest_metadata(data)$conf_level
   }
@@ -1437,8 +1475,8 @@ build_forest_table_data <- function(data,
   row_label_data_columns <- unique(c(
     "term", "label", mapped_row_label_columns
   ))
-  has_subgroup_headers <- "row_type" %in% names(display_data) &&
-    any(display_data$row_type == "subgroup_header")
+  has_subgroup_headers <- ".forest_generated_subgroup_header" %in%
+    names(display_data) && any(display_data$.forest_generated_subgroup_header)
   visible_data_columns <- names(display_data)[
     !startsWith(names(display_data), "..source..") &
       !names(display_data) %in% forest_display_reserved_columns()
@@ -1476,9 +1514,15 @@ build_forest_table_data <- function(data,
     } else {
       "estimate"
     }
-    row_types[[row_key]] <- row_type
-    is_header <- identical(row_type, "subgroup_header")
-    is_child <- !is_header &&
+    row_types[[i]] <- row_type
+    is_header <- identical(row_type, "header")
+    is_generated_header <- is_header &&
+      ".forest_generated_subgroup_header" %in% names(rd) &&
+      isTRUE(rd$.forest_generated_subgroup_header[[1L]])
+    is_reference <- identical(row_type, "reference")
+    is_spacer <- identical(row_type, "spacer")
+    is_geometry <- row_type %in% forest_geometry_row_types()
+    is_child <- !is_header && !is_spacer &&
       any(!is.na(rd$subgroup) & nzchar(rd$subgroup))
     term_text <- if ("display_label" %in% names(rd)) {
       rd$display_label[[1L]]
@@ -1490,7 +1534,7 @@ build_forest_table_data <- function(data,
     } else {
       rd$group
     }
-    row_group_values[[i]] <- if (is_header && identical(p_method, "overall")) {
+    row_group_values[[i]] <- if (is_generated_header && identical(p_method, "overall")) {
       subgroup_header_group_values(data, rd)
     } else {
       as.character(rd$group)
@@ -1499,50 +1543,67 @@ build_forest_table_data <- function(data,
       row_key = row_key,
       grouping_panel = rd$grouping_panel[1L],
       term_text = term_text,
-      group_text = if (is_header) "" else format_forest_table_values(
-        group_values, rd$group, align_groups = align_groups
+      group_text = if (is_header || is_spacer) "" else format_forest_table_values(
+        group_values, rd$group, align_groups = align_groups,
+        formatter = formatters[["group"]], key = "group"
       ),
-      n_text = if (is_header) "" else format_forest_table_values(
-        rd$n, rd$group, align_groups = align_groups
+      n_text = if (is_header || is_spacer) "" else format_forest_table_values(
+        rd$n, rd$group, align_groups = align_groups,
+        formatter = formatters[["n"]], key = "n"
       ),
-      events_text = if (is_header) "" else format_forest_table_values(
-        rd$events, rd$group, align_groups = align_groups
+      events_text = if (is_header || is_spacer) "" else format_forest_table_values(
+        rd$events, rd$group, align_groups = align_groups,
+        formatter = formatters[["events"]], key = "events"
       ),
-      estimate_text = if (is_header) "" else format_forest_estimates(
+      estimate_text = if (is_reference) collapse_grouped_values(
+        rep(reference_text, nrow(rd)), rd$group, align_groups = align_groups
+      ) else if (!is_geometry) "" else format_forest_estimates(
         rd$estimate, rd$conf.low, rd$conf.high, rd$group,
         estimate_digits = digits$estimate_digits,
         interval_digits = digits$interval_digits,
         estimate_fmt = estimate_fmt,
-        align_groups = align_groups
+        align_groups = align_groups,
+        estimate_formatter = formatters[["estimate"]],
+        conf_low_formatter = resolve_table_formatter(formatters, "conf.low"),
+        conf_high_formatter = resolve_table_formatter(formatters, "conf.high")
       ),
-      estimate_value_text = if (is_header) "" else format_forest_estimates(
+      estimate_value_text = if (is_reference) collapse_grouped_values(
+        rep(reference_text, nrow(rd)), rd$group, align_groups = align_groups
+      ) else if (!is_geometry) "" else format_forest_estimates(
         rd$estimate, rd$conf.low, rd$conf.high, rd$group,
         estimate_digits = digits$estimate_digits,
         interval_digits = digits$interval_digits,
         estimate_fmt = if (is.null(estimate_fmt)) "{estimate}" else estimate_fmt,
-        align_groups = align_groups
+        align_groups = align_groups,
+        estimate_formatter = formatters[["estimate"]],
+        conf_low_formatter = resolve_table_formatter(formatters, "conf.low"),
+        conf_high_formatter = resolve_table_formatter(formatters, "conf.high")
       ),
-      ci_text = if (is_header) "" else format_forest_intervals(
+      ci_text = if (!is_geometry) "" else format_forest_intervals(
         rd$conf.low, rd$conf.high, rd$group,
         interval_digits = digits$interval_digits,
         ci_fmt = ci_fmt,
-        align_groups = align_groups
+        align_groups = align_groups,
+        conf_low_formatter = resolve_table_formatter(formatters, "conf.low"),
+        conf_high_formatter = resolve_table_formatter(formatters, "conf.high")
       ),
-      p_text = if (is_header && identical(p_method, "overall")) {
+      p_text = if (is_generated_header && identical(p_method, "overall")) {
         format_subgroup_header_p_values(
           data,
           rd,
           p_digits = digits$p_digits,
-          align_groups = align_groups
+          align_groups = align_groups,
+          formatter = formatters[["p"]]
         )
-      } else if (is_header ||
+      } else if (is_reference || is_spacer || is_generated_header ||
                  (is_child && identical(p_method, "overall"))) {
         ""
       } else {
         format_forest_p_values(
           rd$p.value, rd$group,
           p_digits = digits$p_digits,
-          align_groups = align_groups
+          align_groups = align_groups,
+          formatter = formatters[["p"]]
         )
       },
       stringsAsFactors = FALSE
@@ -1550,8 +1611,12 @@ build_forest_table_data <- function(data,
 
     for (extra in extra_columns) {
       storage_field <- extra_storage_lookup[[extra]]
+      if (is_spacer) {
+        row_parts[[i]][[storage_field]] <- ""
+        next
+      }
       if (isTRUE(has_subgroup_headers) && extra %in% row_label_data_columns) {
-        if (is_header) {
+        if (is_generated_header) {
           row_parts[[i]][[storage_field]] <- term_text
           next
         }
@@ -1564,7 +1629,9 @@ build_forest_table_data <- function(data,
         label_text <- format_forest_table_values(
           label_values,
           rd$group,
-          align_groups = FALSE
+          align_groups = FALSE,
+          formatter = formatters[[extra]], key = extra,
+        fallback = default_table_value_formatter(digits$estimate_digits)
         )
         if (is_child) {
           label_text <- paste0(
@@ -1576,7 +1643,7 @@ build_forest_table_data <- function(data,
         next
       }
 
-      if (is_header) {
+      if (is_generated_header) {
         row_parts[[i]][[storage_field]] <- ""
         next
       }
@@ -1589,7 +1656,9 @@ build_forest_table_data <- function(data,
       row_parts[[i]][[storage_field]] <- format_forest_table_values(
         values,
         rd$group,
-        align_groups = align_groups
+        align_groups = align_groups,
+        formatter = formatters[[extra]], key = extra,
+        fallback = default_table_value_formatter(digits$estimate_digits)
       )
     }
   }
@@ -1660,7 +1729,7 @@ build_forest_table_data <- function(data,
     long_part <- data.frame(
       row_key = table_rows$row_key,
       grouping_panel = table_rows$grouping_panel,
-      row_type = unname(row_types[as.character(table_rows$row_key)]),
+      row_type = unname(row_types[match(as.character(table_rows$row_key), row_levels)]),
       column_key = key,
       column_position = NA_real_,
       text = table_rows[[column_field_lookup[[key]]]],
@@ -1716,7 +1785,7 @@ expand_grouped_table_text <- function(table_data, group_levels = NULL) {
   out
 }
 
-# ─── Grid line data ──────────────────────────────────────────────────────────
+# --- Grid line data ----------------------------------------------------------
 
 build_table_line_data <- function(stripe_data, has_groupings = FALSE) {
   if (isTRUE(has_groupings)) {
@@ -1748,7 +1817,16 @@ build_table_line_data <- function(stripe_data, has_groupings = FALSE) {
   }
 }
 
-# ─── Text measurement ────────────────────────────────────────────────────────
+# --- Text measurement --------------------------------------------------------
+
+with_measurement_device <- function(code) {
+  if (grDevices::dev.cur() == 1L) {
+    grDevices::pdf(NULL)
+    device <- grDevices::dev.cur()
+    on.exit(grDevices::dev.off(device), add = TRUE)
+  }
+  force(code)
+}
 
 #' Ground-truth width measurement via grid graphics.  Handles multi-line
 #' strings by splitting on newlines and returning the widest line.
@@ -1798,24 +1876,26 @@ measure_table_text_widths <- function(table_spec,
                                       header_text_size = 11,
                                       header_fontface = "bold",
                                       header_family = "") {
-  text_size_pt <- text_size * (72.27 / 25.4)
+  with_measurement_device({
+    text_size_pt <- text_size * (72.27 / 25.4)
 
-  stats::setNames(vapply(seq_along(table_spec$column_keys), function(i) {
-    key <- table_spec$column_keys[[i]]
-    values <- table_spec$table_data$text[table_spec$table_data$column_key == key]
-    max(
-      measure_max_grob_width(
-        table_spec$headers[[i]],
-        fontsize_pt = header_text_size,
-        fontface = header_fontface,
-        fontfamily = header_family
-      ),
-      measure_max_grob_width(values, fontsize_pt = text_size_pt, fontface = "plain")
-    )
-  }, numeric(1)), table_spec$column_keys)
+    stats::setNames(vapply(seq_along(table_spec$column_keys), function(i) {
+      key <- table_spec$column_keys[[i]]
+      values <- table_spec$table_data$text[table_spec$table_data$column_key == key]
+      max(
+        measure_max_grob_width(
+          table_spec$headers[[i]],
+          fontsize_pt = header_text_size,
+          fontface = header_fontface,
+          fontfamily = header_family
+        ),
+        measure_max_grob_width(values, fontsize_pt = text_size_pt, fontface = "plain")
+      )
+    }, numeric(1)), table_spec$column_keys)
+  })
 }
 
-# ─── Column width estimation ─────────────────────────────────────────────────
+# --- Column width estimation -------------------------------------------------
 
 #' Default per-column base padding.  Uses a known lookup for the four standard
 #' keys and a sensible fallback for anything else.
@@ -1852,7 +1932,7 @@ estimate_split_column_widths <- function(table_spec,
   }, numeric(1)), table_spec$column_keys)
 }
 
-# ─── Layout engines ──────────────────────────────────────────────────────────
+# --- Layout engines ----------------------------------------------------------
 
 #' Lay out a table spec for a split forest plot.
 #'
@@ -2028,7 +2108,7 @@ validate_composition_width <- function(value, arg) {
   invisible(value)
 }
 
-# ─── Plot limits ─────────────────────────────────────────────────────────────
+# --- Plot limits -------------------------------------------------------------
 
 default_plot_background_limits <- function(forest_data,
                                            exponentiate = FALSE,
@@ -2057,7 +2137,7 @@ default_plot_background_limits <- function(forest_data,
   }
 }
 
-# ─── ggplot2 table panel ─────────────────────────────────────────────────────
+# --- ggplot2 table panel -----------------------------------------------------
 
 validate_ci_limits <- function(ci_limits = NULL, exponentiate = FALSE) {
   if (is.null(ci_limits)) {
@@ -2118,9 +2198,8 @@ build_ci_plot_data <- function(data, ci_limits = NULL, exponentiate = FALSE) {
 
 #' Build a ggplot2 table panel for one side of a split forest plot.
 #'
-#' Uses symmetric expansion and uniform margins.  The "equal spacing"
-#' guarantee comes from `combine_split_forest_plot()` giving both table
-#' panels the same patchwork width — not from per-side padding hacks here.
+#' Uses symmetric expansion and uniform margins. Each table panel receives its
+#' own measured content width; the forest plot receives `plot_width`.
 #' @keywords internal
 #' @noRd
 build_forest_table_plot <- function(table_spec,
@@ -2180,7 +2259,6 @@ build_forest_table_plot <- function(table_spec,
       p <- p + ggplot2::geom_hline(
         data = line_data,
         mapping = ggplot2::aes(yintercept = .data$yintercept),
-        inherit.aes = FALSE,
         colour = grid_line_colour,
         linewidth = grid_line_size,
         linetype = grid_line_linetype
@@ -2195,6 +2273,15 @@ build_forest_table_plot <- function(table_spec,
   centered_text <- text_data[!text_data$dodge_text, , drop = FALSE]
   grouped_text <- text_data[text_data$dodge_text, , drop = FALSE]
   text_layers <- list()
+
+  if (nrow(grouped_text) > 0L) {
+    # Train every row before separate text layers can reorder the y scale.
+    p <- p + ggplot2::geom_blank(
+      data = table_spec$table_data,
+      mapping = ggplot2::aes(y = .data$row_key),
+      inherit.aes = FALSE
+    )
+  }
 
   if (nrow(centered_text) > 0L) {
     text_layers[[length(text_layers) + 1L]] <- if (
@@ -2290,7 +2377,7 @@ build_forest_table_plot <- function(table_spec,
   p
 }
 
-# ─── Final assembly ──────────────────────────────────────────────────────────
+# --- Final assembly ----------------------------------------------------------
 
 resolved_plot_legend_position <- function(plot) {
   position <- plot$theme$legend.position
@@ -2349,9 +2436,8 @@ wrap_forest_composition <- function(panels, widths, plot) {
 
 #' Combine a forest plot with one table on either side.
 #'
-#' The key idea: both table panels are given the same patchwork width (the max
-#' of the two measured content widths).  This guarantees the forest plot is
-#' centred and both sides have equal spacing, with no per-side padding logic.
+#' Each table panel receives its own measured content width; the forest plot
+#' receives `plot_width`.
 #'
 #' @param plot The forest plot (ggplot2 object).
 #' @param left_table Left-side table plot, or NULL if none.

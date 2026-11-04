@@ -10,6 +10,27 @@ knitr::opts_chunk$set(
 library(ggforestplotR)
 library(ggplot2)
 
+## ----structured-rows----------------------------------------------------------
+structured <- data.frame(
+  term = c("Female", "Male", "Clinical", "Age", "", "Overall"),
+  estimate = c(NA, 1.42, NA, 1.03, NA, 1.18),
+  conf.low = c(NA, 1.10, NA, 1.01, NA, 1.04),
+  conf.high = c(NA, 1.84, NA, 1.05, NA, 1.34),
+  subgroup = c("Sex", "Sex", NA, NA, NA, NA),
+  row_type = c("reference", "estimate", "header", "estimate", "spacer", "summary")
+)
+
+ggforestplot(
+  structured,
+  subgroup = "subgroup",
+  row_type = "row_type",
+  exponentiate = TRUE
+) + add_split_table(
+  left_columns = "term",
+  right_columns = c("estimate", "ci"),
+  reference_text = "Reference"
+)
+
 ## ----as-forest-data-----------------------------------------------------------
 raw_coefs <- data.frame(
   variable = c("Age", "BMI", "Treatment"),
@@ -29,7 +50,7 @@ forest_ready <- as_forest_data(
   conf.low = "lower",
   conf.high = "upper",
   label = "display",
-  grouping = "section",
+  facet = "section",
   n = "sample_size",
   p.value = "p_value",
   estimate_scale = "identity",

@@ -13,6 +13,8 @@
                                   p_digits = NULL,
                                   estimate_fmt = NULL,
                                   ci_fmt = NULL,
+                                  formatters = NULL,
+                                  reference_text = "Reference",
                                   text_size = NULL,
                                   header_text_size = NULL,
                                   header_fontface = "bold",
@@ -140,6 +142,8 @@
     p_digits = digits$p_digits,
     estimate_fmt = estimate_fmt,
     ci_fmt = ci_fmt,
+    formatters = formatters,
+    reference_text = reference_text,
     columns = table_columns,
     display_data = display_data
   )
@@ -251,6 +255,15 @@
 #'   `columns` includes `"ci"`. Use `{conf.low}` and `{conf.high}` as
 #'   placeholders. The shorthand `{conf.low, conf.high}` is also supported.
 #'   Defaults to `"({conf.low}, {conf.high})"`.
+#' @param formatters Named list of vectorized functions for scalar table
+#'   values. Keys include `estimate`, `ci`, `conf.low`, `conf.high`, `p`
+#'   (or `p.value`), `n`, `events`, `group`, and preserved source columns.
+#'   Each function receives a vector and returns one value per input.
+#'   Functions take precedence over digit settings; `estimate_fmt` and
+#'   `ci_fmt` compose the resulting strings.
+#'   Numeric source columns without a formatter are rounded to `estimate_digits`;
+#'   whole numbers are shown without decimals.
+#' @param reference_text Text shown in estimate cells for reference rows.
 #' @param text_size Text size for table contents. Defaults to `3.2`.
 #' @param header_text_size Header text size for table column labels. Defaults
 #'   to `11`.
@@ -267,7 +280,8 @@
 #'   alpha used in [ggforestplot()].
 #' @param grid_lines Whether to draw black horizontal grid lines in the table.
 #' @param grid_line_colour Colour used for the table grid lines.
-#' @param grid_line_size Line width used for the table grid lines.
+#' @param grid_linewidth Line width used for the table grid lines.
+#' @param grid_line_size Deprecated. Use `grid_linewidth` instead.
 #' @param grid_line_linetype Line type used for the table grid lines.
 #' @param table_width Optional relative width allocated to the table panel.
 #'   By default this is calculated from the displayed table content.
@@ -317,6 +331,8 @@ add_forest_table <- function(plot = NULL,
                              p_digits = NULL,
                              estimate_fmt = NULL,
                              ci_fmt = NULL,
+                             formatters = NULL,
+                             reference_text = "Reference",
                              text_size = NULL,
                              header_text_size = NULL,
                              header_fontface = "bold",
@@ -327,10 +343,21 @@ add_forest_table <- function(plot = NULL,
                              stripe_alpha = NULL,
                              grid_lines = FALSE,
                              grid_line_colour = "black",
-                             grid_line_size = 0.3,
+                             grid_linewidth = 0.3,
                              grid_line_linetype = 1,
                              table_width = NULL,
-                             plot_width = NULL) {
+                             plot_width = NULL,
+                             grid_line_size = NULL) {
+  if (!missing(grid_line_size)) {
+    if (!missing(grid_linewidth)) {
+      stop(
+        "Use only one of `grid_linewidth` or deprecated `grid_line_size`.",
+        call. = FALSE
+      )
+    }
+    warn_deprecated_argument("grid_line_size", "`grid_linewidth`")
+    grid_linewidth <- grid_line_size
+  }
   warn_deprecated_table_headers(c(
     term_header = !missing(term_header),
     n_header = !missing(n_header),
@@ -361,6 +388,8 @@ add_forest_table <- function(plot = NULL,
         p_digits = p_digits,
         estimate_fmt = estimate_fmt,
         ci_fmt = ci_fmt,
+        formatters = formatters,
+        reference_text = reference_text,
         text_size = text_size,
         header_text_size = header_text_size,
         header_fontface = header_fontface,
@@ -371,7 +400,7 @@ add_forest_table <- function(plot = NULL,
         stripe_alpha = stripe_alpha,
         grid_lines = grid_lines,
         grid_line_colour = grid_line_colour,
-        grid_line_size = grid_line_size,
+        grid_line_size = grid_linewidth,
         grid_line_linetype = grid_line_linetype,
         table_width = table_width,
         plot_width = plot_width
@@ -396,6 +425,8 @@ add_forest_table <- function(plot = NULL,
     p_digits = p_digits,
     estimate_fmt = estimate_fmt,
     ci_fmt = ci_fmt,
+    formatters = formatters,
+    reference_text = reference_text,
     text_size = text_size,
     header_text_size = header_text_size,
     header_fontface = header_fontface,
@@ -406,7 +437,7 @@ add_forest_table <- function(plot = NULL,
     stripe_alpha = stripe_alpha,
     grid_lines = grid_lines,
     grid_line_colour = grid_line_colour,
-    grid_line_size = grid_line_size,
+    grid_line_size = grid_linewidth,
     grid_line_linetype = grid_line_linetype,
     table_width = table_width,
     plot_width = plot_width

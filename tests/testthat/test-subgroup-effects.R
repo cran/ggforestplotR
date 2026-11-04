@@ -199,7 +199,7 @@ test_that("interaction and covariate p-values share the canonical column", {
 
   plot <- ggforestplot(out)
   display_data <- plot$ggforestplotR_state$display_data
-  header <- display_data$row_type == "subgroup_header"
+  header <- display_data$row_type == "header"
   children <- display_data$row_type == "estimate" &
     !is.na(display_data$subgroup)
   standalone <- display_data$row_type == "estimate" &
@@ -232,7 +232,7 @@ test_that("level p-values stay on subgroup estimate rows", {
 
   plot <- ggforestplot(out)
   display_data <- plot$ggforestplotR_state$display_data
-  header <- display_data$row_type == "subgroup_header"
+  header <- display_data$row_type == "header"
   children <- display_data$row_type == "estimate" &
     !is.na(display_data$subgroup)
   standalone <- display_data$row_type == "estimate" &
@@ -297,12 +297,12 @@ test_that("model-derived rows stay aligned with plots and tables", {
 
   expect_equal(
     display_data$row_type,
-    c("subgroup_header", rep("estimate", 3L))
+    c("header", rep("estimate", 3L))
   )
   expect_equal(display_data$display_label[[1L]], "cyl")
   expect_equal(trimws(display_data$display_label[-1L]), c("4", "6", "8"))
   expect_true(all(!is.na(
-    display_data$p.value[display_data$row_type == "subgroup_header"]
+    display_data$p.value[display_data$row_type == "header"]
   )))
 
   table_spec <- build_forest_table_data(
@@ -312,7 +312,7 @@ test_that("model-derived rows stay aligned with plots and tables", {
   )
   table_data <- table_spec$table_data
   header_key <- as.character(
-    display_data$row_key[display_data$row_type == "subgroup_header"]
+    display_data$row_key[display_data$row_type == "header"]
   )
   header_cells <- table_data[
     as.character(table_data$row_key) == header_key,
@@ -605,7 +605,10 @@ test_that("mixed models delegate subgroup inference to marginaleffects", {
   glmer_fit <- lme4::glmer(
     cbind(incidence, size - incidence) ~ size * period + (1 | herd),
     data = lme4::cbpp,
-    family = stats::binomial()
+    family = stats::binomial(),
+    control = lme4::glmerControl(
+      optimizer = "bobyqa", optCtrl = list(maxfun = 200000)
+    )
   )
   glmer_out <- suppressWarnings(tidy_forest_model(
     glmer_fit,
@@ -655,4 +658,67 @@ test_that("unsupported mixed-model structures fail clearly", {
     .subgroup_interaction_metadata(fake_nlmer),
     "currently support"
   )
+})
+
+test_that("contrast labels are normalised across marginaleffects versions", {
+  f <- ggforestplotR:::.subgroup_contrast_labels
+  expect_equal(f(c("mean(6) - mean(4)", "8 - 4"), c("4", "6", "8")),
+               c("6 - 4", "8 - 4"))
+})
+
+test_that("lmer subgroup slopes equal the fixed-effect slopes", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("broom.mixed")
+  skip_if_not_installed("marginaleffects")
+  data("sleepstudy", package = "lme4")
+  sleepstudy$grp <- factor(ifelse(as.integer(sleepstudy$Subject) %% 2L == 0L, "A", "B"))
+  fit <- lme4::lmer(Reaction ~ Days * grp + (Days | Subject), data = sleepstudy)
+  fd <- suppressWarnings(tidy_forest_model(
+    fit, subgroup = "grp", focal = "Days"
+  ))
+  fe <- lme4::fixef(fit)
+  rows <- fd[!is.na(fd$subgroup_level), ]
+  expect_equal(rows$estimate[rows$subgroup_level == "A"], unname(fe["Days"]),
+               tolerance = 1e-6)
+  expect_equal(rows$estimate[rows$subgroup_level == "B"],
+               unname(fe["Days"] + fe["Days:grpB"]), tolerance = 1e-6)
+})
+
+test_that("unbalanced random-slope subgroup effects exclude cluster predictions", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("broom.mixed")
+  skip_if_not_installed("marginaleffects")
+  dat <- lme4::sleepstudy
+  dat$grp <- factor(ifelse(as.integer(dat$Subject) %% 2L == 0L, "A", "B"))
+  dat <- dat[dat$Days <= (as.integer(dat$Subject) %% 7L + 3L), ]
+  fit <- lme4::lmer(Reaction ~ Days * grp + (Days | Subject), data = dat)
+  fd <- suppressWarnings(tidy_forest_model(
+    fit, subgroup = "grp", focal = "Days"
+  ))
+  fe <- lme4::fixef(fit)
+  rows <- fd[!is.na(fd$subgroup_level), ]
+  expect_equal(rows$estimate[rows$subgroup_level == "A"],
+               unname(fe["Days"]), tolerance = 1e-6)
+  expect_equal(rows$estimate[rows$subgroup_level == "B"],
+               unname(fe["Days"] + fe["Days:grpB"]), tolerance = 1e-6)
+})
+
+test_that("nlme subgroup slopes forward population-level predictions", {
+  skip_if_not_installed("nlme")
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("broom.mixed")
+  skip_if_not_installed("marginaleffects")
+  dat <- lme4::sleepstudy
+  dat$grp <- factor(ifelse(as.integer(dat$Subject) %% 2L == 0L, "A", "B"))
+  dat <- dat[dat$Days <= (as.integer(dat$Subject) %% 7L + 3L), ]
+  fit <- nlme::lme(Reaction ~ Days * grp, random = ~ Days | Subject, data = dat)
+  fd <- suppressWarnings(tidy_forest_model(
+    fit, subgroup = "grp", focal = "Days"
+  ))
+  fe <- nlme::fixef(fit)
+  rows <- fd[!is.na(fd$subgroup_level), ]
+  expect_equal(rows$estimate[rows$subgroup_level == "A"],
+               unname(fe["Days"]), tolerance = 1e-6)
+  expect_equal(rows$estimate[rows$subgroup_level == "B"],
+               unname(fe["Days"] + fe["Days:grpB"]), tolerance = 1e-6)
 })
