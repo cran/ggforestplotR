@@ -1,6 +1,6 @@
 Package: ggforestplotR
 Title: Publication-Ready Forest Plots with 'ggplot2'
-Version: 0.6.0
+Version: 1.0.0
 Authors@R: 
     person(given = "Carson",
            family = "Richardson",
@@ -13,21 +13,24 @@ Description: Transform model coefficients into flexible forest
     publication-ready forest plots with a consistent interface.
 License: MIT + file LICENSE
 Encoding: UTF-8
-Imports: ggplot2 (>= 3.4.0), patchwork (>= 1.2.0), rlang (>= 1.1.0)
-Suggests: broom, broom.mixed, dplyr, glmmTMB, knitr, lme4,
-        marginaleffects (>= 0.29.0), nlme, rmarkdown, survival,
-        testthat (>= 3.0.0), tibble, vdiffr
+Depends: R (>= 4.1.0)
+Imports: cli (>= 3.0.0), ggplot2 (>= 3.4.0), patchwork (>= 1.2.0),
+        purrr (>= 1.0.0), rlang (>= 1.1.0)
+Suggests: broom, broom.helpers, broom.mixed, car, cardx, dplyr,
+        emmeans, glmmTMB, gtsummary (>= 2.0.0), knitr, lme4,
+        marginaleffects (>= 0.29.0), nlme, parameters, rmarkdown,
+        survival, testthat (>= 3.0.0), tibble, vdiffr
 VignetteBuilder: knitr
 Config/testthat/edition: 3
 Config/Needs/website: pkgdown
 URL: https://thatoneguy006.github.io/ggforestplotR/,
         https://github.com/thatoneguy006/ggforestplotR
 BugReports: https://github.com/thatoneguy006/ggforestplotR/issues
-Config/roxygen2/version: 8.1.0
+Config/roxygen2/version: 8.1.1
 NeedsCompilation: no
-Packaged: 2026-11-04 00:34:22 UTC; Carso
+Packaged: 2026-12-13 18:50:49 UTC; Carso
 Author: Carson Richardson [aut, cre, cph] (ORCID:
     <https://orcid.org/0009-0004-8710-1097>)
 Maintainer: Carson Richardson <carson.richardson@outlook.com>
 Repository: CRAN
-Date/Publication: 2026-11-04 01:30:02 UTC
+Date/Publication: 2026-12-13 19:10:02 UTC

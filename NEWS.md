@@ -1,3 +1,62 @@
+# ggforestplotR 1.0.0
+
+## Bug Fixes
+
+- Forest plots of `emmeans` contrasts now draw the reference line at the
+  tested null, including after conversion between log and ratio scales (#53).
+
+## Major Changes
+
+- Both forest table helpers accept `tab_spanner` to add headings across
+  adjacent columns, e.g. `list(Results = c("estimate", "ci"))` (#56).
+
+- Both forest table helpers accept `cell_formatters` to wrap row labels,
+  source text, and formatted estimates, including per-group cells (#55).
+
+- Table headers can be wrapped with expressions such as
+  `column_labels = c(estimate = stringr::str_wrap(estimate, 12))` in
+  `add_forest_table()` and `add_split_table()` (#55).
+
+- `add_forest_table()` and `add_split_table()` accept `align` to set the
+  horizontal alignment of cells and headers globally or by column. Use
+  `align_headers = FALSE` to align only the body (#54).
+
+- `ggforestplot()`, `add_forest_table()`, and `add_split_table()` now accept
+  `sig_stars = TRUE` to mark estimates by p-value independently in the plot
+  and table (#49).
+
+- `as_forest_data()`, `ggforestplot()`, and `bind_forest_models()` now integrate
+  with common post-estimation packages (#8):
+  
+  - `marginaleffects` results from `comparisons()`, `avg_comparisons()`,
+    `predictions()`, `avg_predictions()`, `slopes()`, `avg_slopes()`, and
+    `hypotheses()`. The effect scale is inferred from the comparison, type,
+    and transformation, and `group`, `facet`, and `subgroup` can map `term`,
+    `contrast`, or `by` columns.
+  - `emmeans` results from `emmeans()`, `pairs()`, `contrast()`, `summary()`,
+    `confint()`, and `emm_list` objects. Log odds ratio and log ratio
+    contrasts can be shown as ratios with `exponentiate = TRUE`.
+  - `gtsummary` regression tables from `tbl_regression()`,
+    `tbl_uvregression()`, `tbl_merge()`, and `tbl_stack()`. Categorical
+    variables become subgroup blocks with reference rows, merged tables
+    become grouped estimates, stacked group headers become facets, and
+    global p-values from `add_global_p()` are shown on subgroup headers.
+  - `parameters::model_parameters()` tables.
+  
+- Added `forest_theme()` for coordinated plot and table typography. Both table
+  helpers now accept body, column-header, reference-row, and section/subgroup
+  header text styling, with explicit table settings overriding theme defaults.
+
+## Minor Changes
+
+- Added a website gallery with eleven single-study forest tables and their
+  reproducible source code.
+- Reorganized the vignettes into customization, fitted-model workflows, and
+  forest-data preparation guides. Added a supported-model overview and examples
+  for marker sizes, CI truncation, panel widths, and directional labels.
+- `ggforestplot()` now accepts a source column in `point_shape` to vary marker
+  shapes across estimates and summary rows.
+
 # ggforestplotR 0.6.0
 
 ## Major Changes

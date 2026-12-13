@@ -10,28 +10,6 @@ knitr::opts_chunk$set(
 library(ggforestplotR)
 library(ggplot2)
 
-## ----function-formatters------------------------------------------------------
-format_data <- data.frame(
-  term = c("Age", "BMI"),
-  estimate = c(0.31, -0.24),
-  conf.low = c(0.12, -0.40),
-  conf.high = c(0.56, -0.08),
-  p.value = c(0.0004, 0.023),
-  prevalence = c(0.1543, 0.2871)
-)
-
-ggforestplot(format_data, p.value = "p.value") +
-  add_forest_table(
-    columns = c("term", "prevalence", "estimate", "p"),
-    formatters = list(
-      estimate = function(x) sprintf("%.1f", x),
-      ci = function(x) sprintf("%.3f", x),
-      p = function(x) ifelse(x < 0.001, "<0.001", sprintf("%.3f", x)),
-      prevalence = function(x) sprintf("%.1f%%", 100 * x)
-    ),
-    estimate_fmt = "{estimate} [{conf.low}, {conf.high}]"
-  )
-
 ## ----facet-right--------------------------------------------------------------
 coefs <- data.frame(
   term = c("Age", "BMI", "Smoking", "Stage II", "Stage III"),
@@ -51,45 +29,59 @@ ggforestplot(
   striped_rows = TRUE
 )
 
-## ----mixed-subgroups----------------------------------------------------------
-mixed_coefs <- tibble::tribble(
-  ~term,    ~subgroup, ~estimate, ~conf.low, ~conf.high,
-  "Age",    NA_character_, 1.03,      1.01,       1.05,
-  "White",  "Race",        1.01,      0.95,       1.07,
-  "Black",  "Race",        0.89,      0.80,       0.99,
-  "BMI",    NA_character_, 0.97,      0.94,       1.00,
-  "Female", "Sex",         0.96,      0.89,       1.04,
-  "Male",   "Sex",         0.98,      0.92,       1.06
+## ----labels-and-style---------------------------------------------------------
+ggforestplot(
+  coefs,
+  term_labels = c("Smoking" = "Smoking status"),
+  sort_terms = "descending",
+  striped_rows = TRUE,
+  stripe_fill = "grey94",
+  stripe_alpha = 0.6,
+  ref_colour = "grey40"
+) +
+  labs(x = "Coefficient (95% CI)", y = NULL) +
+  theme(axis.text = element_text(size = 10))
+
+## ----forest-theme-------------------------------------------------------------
+styled_data <- data.frame(
+  term = c("Treatment", "Control", "Active", "Age"),
+  estimate = c(NA, NA, 1.35, 1.02),
+  conf.low = c(NA, NA, 1.10, 1.01),
+  conf.high = c(NA, NA, 1.66, 1.03),
+  row_type = c("header", "reference", "estimate", "estimate")
 )
 
-ggforestplot(
-  mixed_coefs,
-  term = "term",
-  subgroup = "subgroup",
-  estimate = "estimate",
-  conf.low = "conf.low",
-  conf.high = "conf.high",
-  exponentiate = TRUE,
+styled_plot <- ggforestplot(
+  styled_data, row_type = "row_type", exponentiate = TRUE,
   striped_rows = TRUE
 ) +
-  add_forest_table()
+  forest_theme(
+    base_family = "serif",
+    text_size = 3.5,
+    row_header_fontface = "bold",
+    reference_fontface = "italic",
+    reference_colour = "grey40"
+  )
 
-## ----fitted-subgroups---------------------------------------------------------
-fit <- lm(wt ~ mpg*as.factor(cyl) + hp, data = mtcars)
+styled_plot +
+  add_split_table(
+    left_columns = "term",
+    right_columns = c("estimate", "ci"),
+    header_colour = "navy",
+    header_text_size = 12,
+    reference_text = "Ref."
+  )
 
-fit |>
-  tidy_forest_model(subgroup = "auto", focal = "mpg", p_method = "overall") |>
-    ggforestplot(striped_rows = TRUE) +
-    add_forest_table(columns = c("term", "estimate", "p.value"))
-
-## ----subgroup-categorical-----------------------------------------------------
-fit2 <- lm(wt ~ as.factor(gear)*as.factor(cyl) + hp + am, data = mtcars)
-
-fit2 |>
-  tidy_forest_model(subgroup = "gear", focal = "cyl", p_method = "level") |>
-  ggforestplot(striped_rows = TRUE) +
-  theme(legend.position = "top") +
-  add_forest_table(columns = c("term", "estimate", "p.value"))
+## ----direct-text-styles-------------------------------------------------------
+add_forest_table(
+  styled_plot,
+  columns = c("term", "estimate"),
+  text_family = "sans",
+  text_fontface = "plain",
+  header_fontface = "bold.italic",
+  reference_fontface = "bold",
+  row_header_colour = "navy"
+)
 
 ## ----separators---------------------------------------------------------------
 block_coefs <- data.frame(
@@ -107,9 +99,7 @@ ggforestplot(
   separate_groups = "variable_block",
   separate_lines = TRUE,
   striped_rows = TRUE
-) +
-  scale_y_discrete(limits = rev(c("BMI", "Age", "Race: White", 
-                                  "Race: Black", "Race: Other")))
+)
 
 ## ----left-side-table----------------------------------------------------------
 ggforestplot(
@@ -156,33 +146,30 @@ ggforestplot(
     estimate_digits = 2,
     interval_digits = 3,
     p_digits = 2
-  ) 
-
-## ----logistic-regression-data-------------------------------------------------
-data(CO2)
-
-l1 <- glm(Treatment ~ conc + uptake + Type, family = binomial(link = "logit"), 
-    data = CO2)
-
-## ----logistic-regression, warning=FALSE---------------------------------------
-
-ggforestplot(l1, exponentiate = TRUE, striped_rows = TRUE, term_labels = c("TypeMississippi" = "Mississippi")) +
-  add_forest_table(position = "left", 
-                   columns = c("term", "estimate"))
-
-## ----survival-analysis-data---------------------------------------------------
-lung <- survival::lung
-
-lung <- lung |>  
-  dplyr::mutate(
-    status = dplyr::recode(status, `1` = 0, `2` = 1)
   )
 
-s1 <- survival::coxph(Surv(time, status) ~ sex + age + ph.karno + pat.karno, data = lung)
+## ----function-formatters------------------------------------------------------
+format_data <- data.frame(
+  term = c("Age", "BMI"),
+  estimate = c(0.31, -0.24),
+  conf.low = c(0.12, -0.40),
+  conf.high = c(0.56, -0.08),
+  p.value = c(0.0004, 0.023),
+  prevalence = c(0.1543, 0.2871)
+)
 
-## ----survival-analysis-plot---------------------------------------------------
-ggforestplot(s1, exponentiate = TRUE, striped_rows = TRUE) +
-  add_forest_table()
+ggforestplot(format_data, p.value = "p.value", staple_width = 0.1) +
+  add_split_table(
+    left_columns = c("term", "prevalence"),
+    right_columns = c("estimate", "p"),
+    formatters = list(
+      estimate = function(x) sprintf("%.1f", x),
+      ci = function(x) sprintf("%.3f", x),
+      p = function(x) ifelse(x < 0.001, "<0.001", sprintf("%.3f", x)),
+      prevalence = function(x) sprintf("%.1f%%", 100 * x)
+    ),
+    estimate_fmt = "{estimate} [{conf.low}, {conf.high}]"
+  )
 
 ## ----comparison---------------------------------------------------------------
 comparison_coefs <- data.frame(
@@ -203,26 +190,41 @@ ggforestplot(
   scale_color_manual(values = c("#1F968BFF", "#453781FF")) +
   labs(color = "Model") +
   add_forest_table(
-    column_labels = c("term" = "Term", 
-                      "model" = "Model", 
+    column_labels = c("term" = "Term",
+                      "model" = "Model",
                       "estimate"  = "Estimate (95% CI)")
     )
 
-## ----bind-models, fig.width=8, fig.height=4.5, fig.dpi=300--------------------
-fit1 <- lm(mpg ~ cyl, data = mtcars)
-fit2 <- lm(mpg ~ cyl + disp, data = mtcars)
-fit3 <- lm(mpg ~ cyl + disp + wt, data = mtcars)
+## ----marker-sizes-------------------------------------------------------------
+ggforestplot(coefs, point_size = "sample_size", point_shape = 15) +
+  scale_size_area(max_size = 5) +
+  labs(size = "Sample size")
 
-bound_models <- bind_forest_models(list(fit1,fit2,fit3), 
-                                   model_labels = c("Unadjusted", 
-                                                    "Adjusted", 
-                                                    "Fully Adjusted"))
+## ----truncate-intervals-------------------------------------------------------
+ggforestplot(coefs, ci_limits = c(-0.2, 0.6), ci_arrows = TRUE,
+             striped_rows = TRUE) +
+  add_forest_table(columns = c("term", "estimate"))
 
-ggforestplot(bound_models, striped_rows = TRUE, p.value = "p.value") +
-  scale_x_continuous(limits = c(-6,1)) +
-  theme(legend.position = "top") +
-  scale_color_manual(values = c("#1F968BFF", "#453781FF", "#FDE725FF")) +
-  add_forest_table(columns = c("term", "model","estimate", "p.value"),
-                   p_digits = 4,
-                   )
+## ----widths-and-favors--------------------------------------------------------
+publication_plot <- ggforestplot(
+  coefs, p.value = "p_value", striped_rows = TRUE
+) +
+  theme(axis.title.y = element_blank()) +
+  add_split_table(
+    left_columns = "term",
+    right_columns = c("estimate", "p"),
+    left_width = 1,
+    plot_width = 4,
+    right_width = 2
+  ) +
+  add_favors(left = "Lower outcome", right = "Higher outcome")
+
+publication_plot
+
+## ----save-figure, eval=FALSE--------------------------------------------------
+# ggsave("forest-plot.pdf", publication_plot, width = 10, height = 6)
+# ggsave(
+#   "forest-plot.png", publication_plot,
+#   width = 10, height = 6, dpi = 300, bg = "white"
+# )
 

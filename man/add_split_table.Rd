@@ -24,7 +24,7 @@ add_split_table(
   reference_text = "Reference",
   text_size = NULL,
   header_text_size = NULL,
-  header_fontface = "bold",
+  header_fontface = NULL,
   header_family = NULL,
   striped_rows = NULL,
   stripe_fill = NULL,
@@ -32,7 +32,24 @@ add_split_table(
   stripe_alpha = NULL,
   left_width = NULL,
   plot_width = NULL,
-  right_width = NULL
+  right_width = NULL,
+  text_fontface = NULL,
+  text_family = NULL,
+  text_colour = NULL,
+  header_colour = NULL,
+  reference_text_size = NULL,
+  reference_fontface = NULL,
+  reference_family = NULL,
+  reference_colour = NULL,
+  row_header_text_size = NULL,
+  row_header_fontface = NULL,
+  row_header_family = NULL,
+  row_header_colour = NULL,
+  sig_stars = FALSE,
+  align = NULL,
+  align_headers = TRUE,
+  cell_formatters = NULL,
+  tab_spanner = NULL
 )
 }
 \arguments{
@@ -75,7 +92,10 @@ headers. Names should match values supplied to \code{left_columns} or
 \code{"ci"}, \code{"p"}, or an arbitrary original dataframe column. For grouped
 data frames, either \code{"group"} or the source column supplied through
 \verb{group =} can relabel the group column. Use this argument instead of the
-deprecated dedicated header arguments.}
+deprecated dedicated header arguments.
+In a named \code{c()} call, a header expression can refer to its own default
+text, e.g. \code{column_labels = c(estimate = stringr::str_wrap(estimate, 12))}.
+The function must return one label. Newlines start a new line in the header.}
 
 \item{digits}{Deprecated. Number of digits used when formatting estimates
 and p-values. Defaults to \code{2}. Use \code{estimate_digits}, \code{interval_digits},
@@ -141,6 +161,41 @@ Defaults to \code{2.5}.}
 \item{right_width}{Optional width allocated to the right table block. By
 default this is derived from the number of displayed right-side columns
 relative to \code{plot_width}.}
+
+\item{text_fontface, text_family, text_colour}{Body font face, family, and colour.
+Font faces accept "plain", "bold", "italic", "bold.italic", or codes 1:4.}
+
+\item{header_colour}{Column-header text colour.}
+
+\item{reference_text_size, reference_fontface, reference_family, reference_colour}{Text styling for all cells of reference rows, including their labels.
+Size is in millimeters. NULL inherits the corresponding body setting.}
+
+\item{row_header_text_size, row_header_fontface, row_header_family, row_header_colour}{Text styling for section and generated subgroup header rows, distinct from
+column headers. Size is in millimeters. NULL inherits body styling.}
+
+\item{sig_stars}{Logical. If TRUE, append significance stars to the formatted
+estimate wherever \code{{estimate}} appears. Uses the same unrounded p-value
+thresholds as \code{\link[=ggforestplot]{ggforestplot()}} independently of the plot setting.}
+
+\item{align}{Horizontal alignment of body cells, including subgroup rows.
+Supply one of \code{"left"}, \code{"center"}, or \code{"right"} for all columns, or
+one value per displayed column in order. List left columns first, then right.
+\code{NULL} uses the default layout.}
+
+\item{align_headers}{If \code{TRUE} (default), column headers follow \code{align}.
+Set to \code{FALSE} to apply \code{align} only to the table body.}
+
+\item{cell_formatters}{Optional named list of functions applied to displayed
+cell text after numeric formatting. Use table column names, e.g.
+\code{list(term = function(x) stringr::str_wrap(x, 20))} for row labels.
+Each function receives nonempty character labels for its column and must
+return one value per label. Grouped estimates are formatted individually.}
+
+\item{tab_spanner}{Optional named list of grouped column headings, such as
+\code{list(Results = c("estimate", "ci"))}. Each name is printed above its
+columns. Use resolved column keys, including when headers are relabeled.
+Each group must cover consecutive columns on one side of the plot, and
+each column can belong to only one group.}
 }
 \value{
 A patchwork-composed plot containing a left table, the forest plot,
@@ -149,6 +204,13 @@ and a right table, or a ggplot add-on object when \code{plot = NULL}.
 \description{
 Compose split table blocks around a forest plot so that summary data appear
 on both sides of the plotting panel.
+}
+\details{
+Text settings inherit from \code{\link[=forest_theme]{forest_theme()}} when applied before the
+table. Explicit non-NULL table arguments take precedence. Without a forest
+theme, body text defaults to 3.2 mm, plain, default device font, and black;
+column headers default to 11 points and bold. Body and column-header size
+units differ for compatibility with earlier versions.
 }
 \examples{
 coefs <- data.frame(
@@ -165,6 +227,8 @@ add_split_table(
   p,
   left_columns = c("term", "n"),
   right_columns = c("estimate", "p"),
+  tab_spanner = list(Results = c("estimate", "p")),
+  align = c("left", "right", "center", "right"),
   estimate_label = "HR"
 )
 

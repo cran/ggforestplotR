@@ -10,27 +10,6 @@ knitr::opts_chunk$set(
 library(ggforestplotR)
 library(ggplot2)
 
-## ----structured-rows----------------------------------------------------------
-structured <- data.frame(
-  term = c("Female", "Male", "Clinical", "Age", "", "Overall"),
-  estimate = c(NA, 1.42, NA, 1.03, NA, 1.18),
-  conf.low = c(NA, 1.10, NA, 1.01, NA, 1.04),
-  conf.high = c(NA, 1.84, NA, 1.05, NA, 1.34),
-  subgroup = c("Sex", "Sex", NA, NA, NA, NA),
-  row_type = c("reference", "estimate", "header", "estimate", "spacer", "summary")
-)
-
-ggforestplot(
-  structured,
-  subgroup = "subgroup",
-  row_type = "row_type",
-  exponentiate = TRUE
-) + add_split_table(
-  left_columns = "term",
-  right_columns = c("estimate", "ci"),
-  reference_text = "Reference"
-)
-
 ## ----as-forest-data-----------------------------------------------------------
 raw_coefs <- data.frame(
   variable = c("Age", "BMI", "Treatment"),
@@ -67,45 +46,50 @@ forest_metadata(forest_ready)[c(
 ## ----helper-to-plot-----------------------------------------------------------
 ggforestplot(forest_ready)
 
-## ----tidy-model---------------------------------------------------------------
-fit <- lm(mpg ~ wt + hp + qsec, data = mtcars)
-
-model_ready <- as_forest_data(fit)
-
-## ----helper-to-plot-model-----------------------------------------------------
-ggforestplot(model_ready)
-
-## ----model-subgroup-effects---------------------------------------------------
-interaction_fit <- lm(wt ~ hp + mpg * factor(cyl) + qsec, data = mtcars)
-
-subgroup_ready <- tidy_forest_model(
-  interaction_fit,
-  subgroup = "auto",
-  focal = "mpg"
+## ----structured-rows----------------------------------------------------------
+structured <- data.frame(
+  term = c("Female", "Male", "Clinical", "Age", "", "Overall"),
+  estimate = c(NA, 1.42, NA, 1.03, NA, 1.18),
+  conf.low = c(NA, 1.10, NA, 1.01, NA, 1.04),
+  conf.high = c(NA, 1.84, NA, 1.05, NA, 1.34),
+  subgroup = c("Sex", "Sex", NA, NA, NA, NA),
+  row_type = c("reference", "estimate", "header", "estimate", "spacer",
+               "summary")
 )
 
-as.data.frame(subgroup_ready)[, c(
-  "term", "subgroup", "estimate", "conf.low", "conf.high", "p.value"
-)]
-
-ggforestplot(subgroup_ready, striped_rows = TRUE) +
-  add_forest_table(columns = c("term", "estimate", "p"))
-
-## ----explicit-model-subgroup-effects------------------------------------------
-tidy_forest_model(
-  interaction_fit,
-  subgroup = "cyl",
-  focal = "mpg"
+ggforestplot(
+  structured,
+  subgroup = "subgroup",
+  row_type = "row_type",
+  exponentiate = TRUE,
+  striped_rows = TRUE
+) +
+add_split_table(
+  left_columns = "term",
+  right_columns = c("estimate"),
+  reference_text = "Reference"
 )
 
-## ----model-subgroup-level-p-values--------------------------------------------
-level_p_ready <- tidy_forest_model(
-  interaction_fit,
-  subgroup = "auto",
-  focal = "mpg",
-  p_method = "level"
+## ----mixed-subgroups----------------------------------------------------------
+mixed_coefs <- tibble::tribble(
+  ~term,    ~subgroup, ~estimate, ~conf.low, ~conf.high,
+  "Age",    NA_character_, 1.03,      1.01,       1.05,
+  "White",  "Race",        1.01,      0.95,       1.07,
+  "Black",  "Race",        0.89,      0.80,       0.99,
+  "BMI",    NA_character_, 0.97,      0.94,       1.00,
+  "Female", "Sex",         0.96,      0.89,       1.04,
+  "Male",   "Sex",         0.98,      0.92,       1.06
 )
 
-ggforestplot(level_p_ready, striped_rows = TRUE) +
-  add_forest_table(columns = c("term", "estimate", "p"))
+ggforestplot(
+  mixed_coefs,
+  term = "term",
+  subgroup = "subgroup",
+  estimate = "estimate",
+  conf.low = "conf.low",
+  conf.high = "conf.high",
+  exponentiate = TRUE,
+  striped_rows = TRUE
+) +
+  add_forest_table()
 
